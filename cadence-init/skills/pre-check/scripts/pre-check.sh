@@ -31,6 +31,16 @@ BACKUPS_JSON=""
 PHASES_JSON=""
 FAILED_COUNT=0
 
+# 中止收尾状态：EXIT trap 与收尾器在中止路径上读取，
+# 必须在 EXIT trap 定义之前完成初始化（否则 set -u 会让中止时 stdout 无 JSON）。
+ABORT_SIGNAL=""      # 中断信号名（SIGINT/SIGTERM/...）；空串表示非信号中止
+ABORT_PHASE=""       # 触发中止的上游阶段名；空串表示无上游屏障
+PHASE_PLAN=""        # 计划阶段顺序（空格分隔）；收尾器据此补写未执行阶段
+PHASE_PLAN_READY=0   # 计划是否已建立（1=已建立）
+PHASE_INFLIGHT=""    # 正在执行、尚未收尾的阶段名
+PHASE_INFLIGHT_FN="" # in-flight 阶段的函数名（终态条目 action 的兜底）
+ABORT_FINALIZED=0    # 收尾器幂等守卫（1=已收尾）
+
 # 颜色（stderr 摘要）
 if [ -t 2 ]; then
   C_RED='\033[0;31m'; C_GRN='\033[0;32m'; C_YEL='\033[1;33m'; C_BLU='\033[0;34m'; C_NC='\033[0m'
@@ -93,6 +103,7 @@ npm_registry_args() { printf '%s' "--registry=$CADENCE_NPM_REGISTRY"; }
 # 调用方形如 env $(uv_index_env) pip ...（刻意不加引号），依赖单词拆分拆成两个 KEY=VAL。
 uv_index_env()      { printf '%s' "PIP_INDEX_URL=$CADENCE_PY_INDEX UV_INDEX_URL=$CADENCE_PY_INDEX"; }
 
+# >>> precheck-test-region: json-escape
 # 纯 Bash 转义，在探测 Python 等工具前也能写 JSON。C locale 仅匹配控制字节。
 json_escape() {
   local LC_ALL=C s="$1" c escape
@@ -108,6 +119,103 @@ json_escape() {
   done
   printf '%s' "$s"
 }
+# <<< precheck-test-region: json-escape
+
+# >>> precheck-test-region: finalize-abort
+# 中止收尾：把计划内未执行的阶段显式补写为 not-run 条目（带 reason）。
+# 只操作 PHASES_JSON，不向 stdout 写任何内容；由 EXIT trap 在回执输出之前调用。
+
+# 判断某阶段是否已写入 PHASES_JSON（按条目前缀 {"phase":"<name>", 解析）。
+phase_recorded() {
+  case "$PHASES_JSON" in
+    *"{\"phase\":\"$1\","*) return 0 ;;
+  esac
+  return 1
+}
+
+# 追加一条 not-run 条目：字段契约固定，不带任何阶段专属字段。
+append_not_run_phase() {
+  _nr_phase="$(json_escape "$1")"
+  _nr_reason="$(json_escape "$2")"
+  _nr_item="{\"phase\":\"$_nr_phase\",\"result\":\"not-run\",\"action\":\"not-run\",\"duration_ms\":0,\"created\":0,\"updated\":0,\"skipped\":0,\"conflicts\":0,\"error\":null,\"reason\":\"$_nr_reason\"}"
+  if [ -z "$PHASES_JSON" ]; then
+    PHASES_JSON="$_nr_item"
+  else
+    PHASES_JSON="$PHASES_JSON,$_nr_item"
+  fi
+}
+
+# 追加一条信号中断终态条目：九字段，不带 reason，不带阶段专属字段。
+append_interrupted_phase() {
+  _ip_phase="$(json_escape "$1")"
+  _ip_action="$(json_escape "$2")"
+  _ip_signal="$(json_escape "$8")"
+  _ip_item="{\"phase\":\"$_ip_phase\",\"result\":\"failed\",\"action\":\"$_ip_action\",\"duration_ms\":$3,\"created\":$4,\"updated\":$5,\"skipped\":$6,\"conflicts\":$7,\"error\":\"interrupted:$_ip_signal\"}"
+  if [ -z "$PHASES_JSON" ]; then
+    PHASES_JSON="$_ip_item"
+  else
+    PHASES_JSON="$PHASES_JSON,$_ip_item"
+  fi
+}
+
+# 收尾器：幂等（ABORT_FINALIZED 守卫）；信号中断时先关闭 in-flight 阶段；
+# 边界三档 + 原因三档；只补写「边界之后且尚未记录」的计划项。
+finalize_abort() {
+  # 进入收尾后，重复取消也不能截断或追加第二份 JSON。
+  trap '' HUP INT TERM
+  _fa_status="$1"
+  [ "$ABORT_FINALIZED" = "1" ] && return 0
+  ABORT_FINALIZED=1
+  [ "$PHASE_PLAN_READY" = "1" ] || return 0
+  # 信号中断：in-flight 阶段跑过但尚无条目，先关闭为九字段终态条目。
+  # 不带阶段专属字段（尚未产出）、不带 reason；计数为截至中止的累计值，可能不完整，提示只走 stderr。
+  if [ -n "$ABORT_SIGNAL" ] && [ -n "$PHASE_INFLIGHT" ] \
+    && ! phase_recorded "$PHASE_INFLIGHT"; then
+    _fa_elapsed=$(((($(date +%s) - PHASE_CURRENT_STARTED_S)) * 1000))
+    append_interrupted_phase "$PHASE_INFLIGHT" "${PHASE_CURRENT_ACTION:-$PHASE_INFLIGHT_FN}" \
+      "$_fa_elapsed" "$PHASE_CURRENT_CREATED" "$PHASE_CURRENT_UPDATED" \
+      "$PHASE_CURRENT_SKIPPED" "$PHASE_CURRENT_CONFLICTS" "$ABORT_SIGNAL"
+    printf '⚠️  pre-check 被 %s 中断：阶段 %s 可能存在部分写入\n' "$ABORT_SIGNAL" "$PHASE_INFLIGHT" >&2
+  fi
+  # 边界三档：in-flight > 上游失败阶段 > 计划中最后一个已记录阶段；都为空则视为计划起点之前。
+  if [ -n "$PHASE_INFLIGHT" ]; then
+    _fa_boundary="$PHASE_INFLIGHT"
+  elif [ -n "$ABORT_PHASE" ]; then
+    _fa_boundary="$ABORT_PHASE"
+  else
+    _fa_boundary=""
+    for _fa_planned in $PHASE_PLAN; do
+      if phase_recorded "$_fa_planned"; then
+        _fa_boundary="$_fa_planned"
+      fi
+    done
+  fi
+  # 原因三档：信号 > 上游失败 > 非预期退出（rc 取 EXIT trap 捕获的退出码）。
+  if [ -n "$ABORT_SIGNAL" ]; then
+    _fa_reason="signal:$ABORT_SIGNAL"
+  elif [ -n "$ABORT_PHASE" ]; then
+    _fa_reason="upstream-failed:$ABORT_PHASE"
+  else
+    _fa_reason="unexpected-exit:rc=$_fa_status"
+  fi
+  # 候选：边界之后且尚未记录的计划项（边界项本身永不补写）。
+  _fa_past=0
+  if [ -z "$_fa_boundary" ]; then
+    _fa_past=1
+  fi
+  for _fa_planned in $PHASE_PLAN; do
+    if [ "$_fa_past" -eq 0 ]; then
+      if [ "$_fa_planned" = "$_fa_boundary" ]; then
+        _fa_past=1
+      fi
+      continue
+    fi
+    phase_recorded "$_fa_planned" && continue
+    append_not_run_phase "$_fa_planned" "$_fa_reason"
+  done
+  return 0
+}
+# <<< precheck-test-region: finalize-abort
 
 # 普通模式的部分失败仍以 0 退出，业务结果由已记录的失败数决定。
 emit_report() {
@@ -161,10 +269,12 @@ emit_report() {
 }
 
 # 被信号终止时，Bash 的 EXIT 钩子可能看到上一条命令的状态。成功回执只从主流程末尾输出。
-trap 'report_status=$?; [ "$report_status" -eq 0 ] || emit_report "$report_status"' EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# 顺序硬要求：先捕获 report_status，再忽略信号；颠倒会把 $? 清零，导致失败时 stdout 无 JSON。
+trap 'report_status=$?; trap "" HUP INT TERM; finalize_abort "$report_status"; [ "$report_status" -eq 0 ] || emit_report "$report_status"' EXIT
+# 信号 trap 先写中止原因再退出：收尾器只在 ABORT_SIGNAL 非空时判为信号中断。
+trap 'ABORT_SIGNAL=SIGHUP; exit 129' HUP
+trap 'ABORT_SIGNAL=SIGINT; exit 130' INT
+trap 'ABORT_SIGNAL=SIGTERM; exit 143' TERM
 
 # 解析参数
 while [ $# -gt 0 ]; do
@@ -230,11 +340,14 @@ PHASE_CURRENT_ERROR=""
 PHASE_CURRENT_SOURCE_ENTRIES=0
 PHASE_CURRENT_LAYERS_JSON=""
 
+# >>> precheck-test-region: phase-run
 # 当前阶段开始计时（Bash 3.2/macOS 以秒为粒度，统一序列化为毫秒整数）。
 now_s() { date +%s; }
 
 phase_begin() {
   PHASE_CURRENT_STARTED_S="$(now_s)"
+  # 阶段自身必须复位上一阶段的动作标记，否则中断条目会复用上一阶段的 action。
+  PHASE_CURRENT_ACTION=""
   PHASE_CURRENT_CREATED=0
   PHASE_CURRENT_UPDATED=0
   PHASE_CURRENT_SKIPPED=0
@@ -262,16 +375,26 @@ phase_finish() {
   fi
   _item="${_item}}"
   if [ -z "$PHASES_JSON" ]; then
-    PHASES_JSON="$_item"
+    _committed="$_item"
   else
-    PHASES_JSON="$PHASES_JSON,$_item"
+    _committed="$PHASES_JSON,$_item"
   fi
+  # 单条命令同时落盘并撤下 in-flight：bash 只在命令之间处理信号，因此不存在
+  # 「条目已追加但 in-flight 未清」或「in-flight 已清但条目未追加」的命令边界——
+  # 落盘前收到信号一律是 interrupted 终态，落盘后阶段终态已提交。不得拆成多条命令。
+  PHASES_JSON="$_committed" PHASE_INFLIGHT="" PHASE_INFLIGHT_FN=""
 }
 
 run_phase() {
   _phase="$1"
   _function="$2"
   phase_begin
+  # 阶段执行期间标记 in-flight：信号落在阶段内部时，收尾器据此确定边界，
+  # 并以阶段函数名作为终态条目 action 的兜底。
+  # 先记函数名、再发布 in-flight：「PHASE_INFLIGHT 非空」即保证 action 兜底已就位；
+  # 反过来会在两条赋值之间留下「已发布但函数名为空」的信号窗口，终态条目 action 为空。
+  PHASE_INFLIGHT_FN="$_function"
+  PHASE_INFLIGHT="$_phase"
   _failed_before="$FAILED_COUNT"
   "$_function"
   _rc=$?
@@ -294,6 +417,7 @@ run_phase() {
   phase_finish "$_phase" "$_result" "${PHASE_CURRENT_ACTION:-$_function}" "$_elapsed" "$PHASE_CURRENT_CREATED" "$PHASE_CURRENT_UPDATED" "$PHASE_CURRENT_SKIPPED" "$PHASE_CURRENT_CONFLICTS" "${PHASE_CURRENT_ERROR:-}"
   return "$_rc"
 }
+# <<< precheck-test-region: phase-run
 
 # Task 1 将六个既有工具调用封装为基础工具 phase；返回值聚合但不短路。
 do_base_tools() {
@@ -1455,6 +1579,8 @@ run_required_phase() {
   _rc=$?
   [ "$_rc" -eq 0 ] && return 0
   if [ "$NO_INTERRUPT" = "1" ]; then
+    # 屏障：记下触发中止的阶段，收尾器据此为下游 not-run 标注 upstream-failed:<phase>。
+    ABORT_PHASE="$_phase"
     return "$_rc"
   fi
   mark_phase_partial "$_phase" "$_rc"
@@ -1750,20 +1876,15 @@ upgrade_npm_tool() {
       _npm_root="$(npm root -g 2>/dev/null)" || _npm_root=""
       [ -z "$_npm_root" ] || _pkgver="$(_pkg_json_version "$_npm_root/$_pkg/package.json")"
     fi
-    # 升级失败：计入 FAILED_COUNT 让 overall 反映失败；记录 failed，不谎报 upgraded
+    # 升级失败：记录 failed，不谎报 upgraded；失败计数与阶段摘要由升级阶段统一归口。
     _new="$(probe_version "$@")"
-    FAILED_COUNT=$((FAILED_COUNT + 1))
     remove_step "$_name"
     add_step "$_name" "failed" "upgrade-failed" "$_new" "升级 $_lat 失败，当前 ${_new:-未知}"
     if [ -n "$_pkgver" ] && ! _ver_lt "$_pkgver" "$_lat"; then
       add_warning "UPGRADE_PATH_MISMATCH" "$_name 的 npm 全局包已是 $_pkgver（latest $_lat），但探针仍报 ${_new:-未知}；可能存在 npm 全局前缀与 PATH 不一致，或探针链路被 shell 函数/内建遮蔽" "$_npm_root/$_pkg/package.json"
     fi
-    log "${C_RED}❌ $_name 升级失败（目标 ${_lat}，当前 ${_new:-未知}）${C_NC}"
-    if [ "$NO_INTERRUPT" = "1" ]; then
-      err "🛑 no-interrupt 模式：升级失败立即终止"
-      exit 1
-    fi
-    return 0
+    handle_failure "$_name" "$_name: $_lat → ${_new:-未知}"
+    return 1
   fi
   return 0
 }
@@ -1788,17 +1909,12 @@ upgrade_uv() {
         return 2
       fi
     fi
-    # 升级失败：计入 FAILED_COUNT 让 overall 反映失败；记录 failed，不谎报 upgraded
+    # 升级失败：记录 failed，不谎报 upgraded；失败计数与阶段摘要由升级阶段统一归口。
     _new="$(probe_version uv --version)"
-    FAILED_COUNT=$((FAILED_COUNT + 1))
     remove_step "uv"
     add_step "uv" "failed" "upgrade-failed" "$_new" "升级 $_lat 失败，当前 ${_new:-未知}"
-    log "${C_RED}❌ uv 升级失败（目标 ${_lat}，当前 ${_new:-未知}）${C_NC}"
-    if [ "$NO_INTERRUPT" = "1" ]; then
-      err "🛑 no-interrupt 模式：升级失败立即终止"
-      exit 1
-    fi
-    return 0
+    handle_failure "uv" "uv: $_lat → ${_new:-未知}"
+    return 1
   fi
   return 0
 }
@@ -1842,18 +1958,70 @@ upgrade_pi_mcp_adapter() {
     add_step "pi-mcp-adapter" "upgraded" "upgraded" "$_new" "from=$_cur to=$_new source=$CADENCE_NPM_REGISTRY"
     return 2
   fi
-  FAILED_COUNT=$((FAILED_COUNT + 1))
   remove_step "pi-mcp-adapter"
   add_step "pi-mcp-adapter" "failed" "upgrade-failed" "$_new" "升级 $_lat 失败，当前 ${_new:-未知}"
-  log "${C_RED}❌ pi-mcp-adapter 升级失败（目标 ${_lat}，当前 ${_new:-未知}）${C_NC}"
-  if [ "$NO_INTERRUPT" = "1" ]; then
-    err "🛑 no-interrupt 模式：升级失败立即终止"
-    exit 1
+  handle_failure "pi-mcp-adapter" "pi-mcp-adapter: $_lat → ${_new:-未知}"
+  return 1
+}
+
+# 升级阶段：按序调用五个升级目标，按 helper 返回码维护阶段计数与失败摘要。
+# helper 返回码：2=成功升级、0=无需升级、其它非零=升级失败。
+# 计数口径：updated=成功升级的目标数、skipped=无需升级的目标数、failures=失败的目标数；
+# failures 由本函数自维护（不复用 FAILED_COUNT），阶段摘要为各失败工具摘要的连接。
+do_upgrade_phase() {
+  local _up_attempted=0
+  local _up_failures=0
+  local _up_summary=""
+  local _up_rc=0
+  local _up_target=""
+  for _up_target in ast-grep codegraph openspec pi-mcp-adapter uv; do
+    _upgrade_target "$_up_target"
+    _up_rc=$?
+    _up_attempted=$((_up_attempted + 1))
+    case "$_up_rc" in
+      2) PHASE_CURRENT_UPDATED=$((PHASE_CURRENT_UPDATED + 1)) ;;
+      0) PHASE_CURRENT_SKIPPED=$((PHASE_CURRENT_SKIPPED + 1)) ;;
+      *)
+        _up_failures=$((_up_failures + 1))
+        # helper 失败时已把本工具摘要写入 PHASE_CURRENT_ERROR；此处收集成阶段摘要。
+        if [ -n "$_up_summary" ]; then _up_summary="${_up_summary}; "; fi
+        _up_summary="${_up_summary}${PHASE_CURRENT_ERROR}"
+        # no-interrupt 模式首个失败即返回：剩余目标不再调用，也不计入任何计数。
+        [ "$NO_INTERRUPT" = "1" ] && break
+        ;;
+    esac
+  done
+  log "${C_BLU}⬆️  升级目标 ${_up_attempted} 个：已升级 ${PHASE_CURRENT_UPDATED}、无需升级 ${PHASE_CURRENT_SKIPPED}、失败 ${_up_failures}${C_NC}"
+  if [ "$_up_failures" -gt 0 ]; then
+    PHASE_CURRENT_ERROR="$_up_summary"
   fi
-  return 0
+  if [ "$PHASE_CURRENT_UPDATED" -gt 0 ]; then
+    PHASE_CURRENT_ACTION="upgrade-tools"
+  else
+    PHASE_CURRENT_ACTION="upgrade-checked"
+  fi
+  [ "$_up_failures" -eq 0 ]
+}
+
+# 调用单个升级目标：把目标名映射到对应 helper，返回 helper 的返回码。
+_upgrade_target() {
+  case "$1" in
+    ast-grep) upgrade_npm_tool "ast-grep" "@ast-grep/cli" ast-grep --version ;;
+    codegraph) upgrade_npm_tool "codegraph" "@colbymchenry/codegraph" codegraph_cli version ;;
+    openspec) upgrade_npm_tool "openspec" "@fission-ai/openspec" openspec --version ;;
+    pi-mcp-adapter) upgrade_pi_mcp_adapter ;;
+    uv) upgrade_uv ;;
+  esac
 }
 
 # --- 主流程：固定五阶段顺序；required phase 统一实施 no-interrupt 屏障 ---
+# 中止收尾的计划表：收尾器按此顺序补写未执行阶段；升级模式的 upgrade 阶段插在 base-tools 之后。
+if [ "$UPGRADE" = "1" ]; then
+  PHASE_PLAN="base-tools upgrade openspec superpowers-git superpowers-links verify"
+else
+  PHASE_PLAN="base-tools openspec superpowers-git superpowers-links verify"
+fi
+PHASE_PLAN_READY=1
 run_required_phase "base-tools" do_base_tools || exit $?
 # 升级钩子：仅 UPGRADE=1 时执行；仅升级已 ready 的工具。
 # 前置于 openspec phase：投影布局随 CLI 版本变化（如 openspec 1.7.0 写 .codex/skills，
@@ -1861,11 +2029,7 @@ run_required_phase "base-tools" do_base_tools || exit $?
 # 否则 --no-interrupt 下 phase 失败先于升级发生，--upgrade 永不可达（自愈死锁）。
 if [ "$UPGRADE" = "1" ]; then
   log "${C_BLU}⬆️  升级模式（来源：当前 mirror）${C_NC}"
-  upgrade_npm_tool "ast-grep" "@ast-grep/cli" ast-grep --version
-  upgrade_npm_tool "codegraph" "@colbymchenry/codegraph" codegraph_cli version
-  upgrade_npm_tool "openspec" "@fission-ai/openspec" openspec --version
-  upgrade_pi_mcp_adapter
-  upgrade_uv
+  run_required_phase "upgrade" do_upgrade_phase || exit $?
 fi
 run_required_phase "openspec" do_openspec_phase || exit $?
 run_required_phase "superpowers-git" do_superpowers_git_phase || exit $?

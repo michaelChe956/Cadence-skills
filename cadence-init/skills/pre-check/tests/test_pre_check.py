@@ -34,6 +34,22 @@ NEGATIVE_CASES = {
 }
 
 
+def _split_upgrade_summary(text):
+    """解析阶段级升级失败摘要 "<tool>: <latest> → <current>"。"""
+    tool, sep, rest = text.partition(": ")
+    assert sep, text
+    latest, sep, current = rest.partition(" → ")
+    assert sep, text
+    return tool, latest, current
+
+
+def _split_step_failure(text):
+    """解析步骤级升级失败文案 "升级 <latest> 失败，当前 <current>"。"""
+    latest, sep, current = text.partition(" 失败，当前 ")
+    assert sep, text
+    return latest[len("升级 "):], current
+
+
 class TestNegativeFixtureMatrix(unittest.TestCase):
     def test_all_design_negative_fixtures_are_registered(self):
         self.assertEqual(set(NEGATIVE_CASES), set(range(1, 11)))
@@ -97,6 +113,47 @@ class TestSkillContract(unittest.TestCase):
         ):
             self.assertIn(phrase, self.text)
 
+    def test_presents_not_run_and_conditional_upgrade(self):
+        # 回执呈现契约：not-run 条目必须呈现为「该阶段未执行」并给出 reason。
+        self.assertIn("not-run", self.text)
+        self.assertIn("`reason`", self.text)
+        self.assertIn("result=not-run", self.text)
+        # 条件阶段：--upgrade 时多一项 upgrade，位于 base-tools 与 openspec 之间。
+        self.assertIn("`--upgrade` 时多一项 `upgrade`", self.text)
+        self.assertIn("`base-tools` 与 `openspec` 之间", self.text)
+        rule = [ln for ln in self.text.splitlines()
+                if "not-run" in ln and "该阶段未执行" in ln]
+        self.assertTrue(rule, "SKILL.md 必须说明 not-run 条目表示该阶段未执行")
+        self.assertIn("不得", rule[0])
+        self.assertIn("已跳过", rule[0])
+        self.assertIn("无变更", rule[0])
+
+    def test_presents_interrupted_inflight_entry(self):
+        # 信号中断的 in-flight 终态条目：error 前缀、九个基础字段、部分写入提示。
+        self.assertIn("interrupted:", self.text)
+        self.assertIn("九个基础字段", self.text)
+        self.assertIn("可能存在部分写入", self.text)
+        line = [ln for ln in self.text.splitlines() if "interrupted:" in ln]
+        self.assertTrue(line, "SKILL.md 必须说明 in-flight 条目的 error 前缀")
+        self.assertIn("九个基础字段", line[0])
+        self.assertIn("可能存在部分写入", line[0])
+
+    def test_upgrade_summary_and_per_tool_versions_are_distinguished(self):
+        # 呈现契约：upgrade phase 只有汇总状态与计数，逐工具版本以 steps[] 为准。
+        self.assertIn("汇总状态与计数", self.text)
+        self.assertIn("逐工具版本以 `steps[]` 为准", self.text)
+        self.assertIn("核对逐工具结果与汇总是否一致", self.text)
+        # phase 条目不含逐工具版本，不得要求在 phase 中比较同一工具的版本。
+        self.assertNotIn("同一工具的版本事实两者必须一致", self.text)
+
+    def test_completion_rule_excludes_not_run(self):
+        # 完成声明：not-run 与 in-flight failed 条目一律不算通过。
+        self.assertIn("`not-run` 一律不算通过", self.text)
+        line = [ln for ln in self.text.splitlines() if "`not-run` 一律不算通过" in ln]
+        self.assertTrue(line, "SKILL.md 的完成声明必须排除 not-run")
+        self.assertIn("`upgrade` phase 通过", line[0])
+        self.assertIn("in-flight", line[0])
+
 
 class TestFailureFastReturn(unittest.TestCase):
     def test_base_tool_failure_does_not_write_downstream(self):
@@ -111,7 +168,19 @@ class TestFailureFastReturn(unittest.TestCase):
             self.assertEqual(snapshot_tree(fx.project), before_project)
             self.assertEqual(snapshot_tree(fx.home), before_home)
             self.assertEqual(phase_by_name(doc, "base-tools")["result"], "failed")
-            self.assertEqual([p["phase"] for p in doc["phases"]], ["base-tools"])
+            self.assertEqual(
+                [p["phase"] for p in doc["phases"]],
+                ["base-tools", "openspec", "superpowers-git", "superpowers-links", "verify"],
+            )
+            # 中止回执：下游未执行阶段必须显式写成 not-run（字段契约固定）。
+            for phase in doc["phases"][1:]:
+                self.assertEqual(phase["result"], "not-run")
+                self.assertEqual(phase["reason"], "upstream-failed:base-tools")
+                self.assertIsNone(phase["error"])
+                self.assertEqual(phase["action"], "not-run")
+                self.assertEqual(phase["duration_ms"], 0)
+                for key in ("created", "updated", "skipped", "conflicts"):
+                    self.assertEqual(phase[key], 0)
             self.assertEqual(doc["overall"], "failed")
             self.assertNotIn("init --tools", fx.calls.read_text(encoding="utf-8"))
 
@@ -258,7 +327,8 @@ class TestOpenSpecPhase(unittest.TestCase):
             proc, doc = run_precheck(fx, "check", "--no-interrupt")
             self.assertNotEqual(proc.returncode, 0)
             self.assertEqual(phase_by_name(doc, "openspec")["result"], "failed")
-            self.assertNotIn("verify", [phase["phase"] for phase in doc["phases"]])
+            self.assertEqual(phase_by_name(doc, "verify")["result"], "not-run")
+            self.assertEqual(phase_by_name(doc, "verify")["reason"], "upstream-failed:openspec")
 
     def test_missing_config_yaml_prints_rule_config_hint(self):
         with isolated_fixture("openspec-ready") as fx:
@@ -457,8 +527,11 @@ class TestOpenSpecPhase(unittest.TestCase):
             self.assertEqual(phase["result"], "failed")
             self.assertEqual(
                 [item["phase"] for item in doc["phases"]],
-                ["base-tools", "openspec"],
+                ["base-tools", "openspec", "superpowers-git", "superpowers-links", "verify"],
             )
+            for item in doc["phases"][2:]:
+                self.assertEqual(item["result"], "not-run")
+                self.assertEqual(item["reason"], "upstream-failed:openspec")
 
     def test_shared_marker_kimi_missing_core_skill_fails_even_legacy_present(self):
         with isolated_fixture("openspec-ready") as fx:
@@ -733,6 +806,28 @@ class TestUpgradePiMcpAdapter(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(step["status"], "ready")
             self.assertEqual(self._pi_calls(), [])
+
+    def test_upgrade_phase_entry_on_success_and_failure(self):
+        """升级阶段条目：成功记 success/upgrade-tools，失败记 failed 且阶段摘要与 steps 同名失败项一致。"""
+        with isolated_fixture() as fx:
+            proc, doc, step = self._run(fx, "5.4.0", "7.0.1", FAKE_PI_UPDATE_TO="7.0.1")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            upgrade = phase_by_name(doc, "upgrade")
+            self.assertEqual(upgrade["result"], "success")
+            self.assertEqual(upgrade["action"], "upgrade-tools")
+            self.assertGreaterEqual(upgrade["updated"], 1)
+
+        with isolated_fixture() as fx:
+            proc, doc, step = self._run(fx, "5.4.0", "7.0.1")
+            self.assertNotEqual(proc.returncode, 0)
+            upgrade = phase_by_name(doc, "upgrade")
+            self.assertEqual(upgrade["result"], "failed")
+            tool, latest, current = _split_upgrade_summary(upgrade["error"])
+            self.assertEqual(tool, "pi-mcp-adapter")
+            failed = [s for s in doc["steps"] if s["name"] == tool and s["status"] == "failed"]
+            self.assertEqual(len(failed), 1, doc["steps"])
+            step_latest, step_current = _split_step_failure(failed[0]["error"])
+            self.assertEqual((tool, latest, current), ("pi-mcp-adapter", step_latest, step_current))
 
 
 class TestMirrorAwareExternalFetches(unittest.TestCase):
@@ -1125,7 +1220,7 @@ class TestPhaseReport(unittest.TestCase):
                 ["base-tools", "openspec", "superpowers-git", "superpowers-links", "verify"],
             )
             for phase in doc["phases"]:
-                self.assertIn(phase["result"], {"success", "partial", "failed", "skipped"})
+                self.assertIn(phase["result"], {"success", "partial", "failed", "skipped", "not-run"})
                 self.assertIsInstance(phase["duration_ms"], int)
                 for key in ("created", "updated", "skipped", "conflicts"):
                     self.assertIsInstance(phase[key], int)
@@ -1210,11 +1305,13 @@ class TestTerminalReceipt(unittest.TestCase):
             self.assertIn("❌", proc.stderr)
 
     def test_cancelled_probe_reports_its_process_exit_code(self):
+        plan = ["base-tools", "openspec", "superpowers-git", "superpowers-links", "verify"]
         with isolated_fixture() as fx:
             # 在第一个工具探测处发送真实信号；独立会话确保只取消本次预检。
             (fx.bin / "npx").write_text('#!/bin/sh\nkill -s "$FAKE_CANCEL_SIGNAL" 0\n',
                                         encoding="utf-8")
             for sig, code in (("HUP", 129), ("INT", 130), ("TERM", 143)):
+                signal_name = "SIG" + sig
                 with self.subTest(signal=sig):
                     proc = subprocess.run(
                         ["bash", str(SCRIPT), "check"], cwd=fx.project,
@@ -1222,10 +1319,73 @@ class TestTerminalReceipt(unittest.TestCase):
                         capture_output=True, text=True, timeout=10,
                     )
                     self.assertEqual(proc.returncode, code, proc.stderr)
+                    # stdout 仍是一份 JSON：截断或第二份回执都会让解析失败。
                     report = json.loads(proc.stdout)
                     self.assertEqual(report["exit_code"], proc.returncode)
                     self.assertEqual(report["overall"], "failed")
                     self.assertEqual(report["action"], "check")
+                    # 信号落在 base-tools 内：名字序列等于完整计划，每个 phase 恰好一次。
+                    self.assertEqual([p["phase"] for p in report["phases"]], plan)
+                    interrupted = [
+                        p for p in report["phases"]
+                        if p["error"] is not None and p["error"].startswith("interrupted:")
+                    ]
+                    # 恰好一条 in-flight 终态条目：九字段，不带阶段专属字段与 reason。
+                    self.assertEqual(len(interrupted), 1)
+                    inflight = interrupted[0]
+                    self.assertEqual(inflight["phase"], "base-tools")
+                    self.assertEqual(inflight["result"], "failed")
+                    self.assertEqual(inflight["error"], "interrupted:" + signal_name)
+                    self.assertIsInstance(inflight["duration_ms"], int)
+                    self.assertGreaterEqual(inflight["duration_ms"], 0)
+                    # action 尚未写入时回落为阶段函数名（与 run_phase 兜底一致）。
+                    self.assertEqual(inflight["action"], "do_base_tools")
+                    for field in ("origin", "branch", "before_revision", "after_revision",
+                                  "source_entries", "layers", "reason"):
+                        self.assertNotIn(field, inflight)
+                    # 其后计划内未执行阶段各一条 not-run，位于 in-flight 之后。
+                    for phase in report["phases"][1:]:
+                        self.assertEqual(phase["result"], "not-run")
+                        self.assertEqual(phase["reason"], "signal:" + signal_name)
+
+    def test_signal_before_plan_is_established_writes_no_not_run(self):
+        """计划建立前收到信号：phases[] 为 []，不写 not-run。"""
+        with isolated_fixture() as fx:
+            # 脚本只在 load_mirror 内调用 basename，而 load_mirror 位于 EXIT trap 安装之后、
+            # 计划建立之前，信号必然落在「计划未建立」窗口。
+            basename_log = fx.root / "basename.log"
+            (fx.bin / "basename").write_text(
+                '#!/bin/sh\nprintf \'called\\n\' >> "$FAKE_BASENAME_LOG"\n'
+                'kill -s "$FAKE_CANCEL_SIGNAL" 0\n',
+                encoding="utf-8")
+            (fx.bin / "basename").chmod(0o755)
+            proc = subprocess.run(
+                ["bash", str(SCRIPT), "check"], cwd=fx.project,
+                env=dict(fx.env(), FAKE_CANCEL_SIGNAL="TERM", FAKE_BASENAME_LOG=str(basename_log)),
+                start_new_session=True, capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(proc.returncode, 143, proc.stderr)
+            report = json.loads(proc.stdout)
+            self.assertEqual(report["phases"], [])
+            self.assertEqual(report["exit_code"], 143)
+            # fake 恰在 load_mirror 内被调用一次后终止。
+            self.assertEqual(basename_log.read_text(encoding="utf-8").splitlines(), ["called"])
+
+    def test_check_mode_abort_writes_not_run(self):
+        """check --no-interrupt 前置失败：五项齐全，下游同样写 not-run。"""
+        with isolated_fixture("base-tools-failure") as fx:
+            proc = self._run_receipt(fx, "check", "--no-interrupt")
+        self.assertEqual(proc.returncode, 1)
+        report = json.loads(proc.stdout)
+        self.assertEqual(report["action"], "check")
+        self.assertEqual(
+            [p["phase"] for p in report["phases"]],
+            ["base-tools", "openspec", "superpowers-git", "superpowers-links", "verify"],
+        )
+        self.assertEqual(report["phases"][0]["result"], "failed")
+        for phase in report["phases"][1:]:
+            self.assertEqual(phase["result"], "not-run")
+            self.assertEqual(phase["reason"], "upstream-failed:base-tools")
 
     def test_run_then_check_receipt_success_on_same_project(self):
         """先 run 成功再对同一项目 check：两份回执 action 分别为 run/check 且 overall=success。"""
@@ -1280,6 +1440,7 @@ class TestTerminalReceipt(unittest.TestCase):
             self.assertEqual(doc["run_id"], run_id)
             self.assertEqual(doc["exit_code"], 2)
             self.assertEqual(doc["overall"], "failed")
+            self.assertEqual(doc["phases"], [])
             self.assertIn("用法:", proc.stderr)
             self.assertIn("缺少子命令", proc.stderr)
             self.assertLess(proc.stdout.index('"run_id"'), proc.stdout.index('"overall"'))
@@ -1290,6 +1451,7 @@ class TestTerminalReceipt(unittest.TestCase):
             self.assertIsNone(doc["action"])
             self.assertEqual(doc["exit_code"], 2)
             self.assertEqual(doc["overall"], "failed")
+            self.assertEqual(doc["phases"], [])
             self.assertIn("未知参数", proc.stderr)
             self.assertIn("用法:", proc.stderr)
             # 同时指定 run 与 check 为互斥输入：无法确定单一动作，action=null。
@@ -1299,6 +1461,7 @@ class TestTerminalReceipt(unittest.TestCase):
             self.assertIsNone(doc["action"])
             self.assertEqual(doc["exit_code"], 2)
             self.assertEqual(doc["overall"], "failed")
+            self.assertEqual(doc["phases"], [])
             self.assertIn("子命令重复", proc.stderr)
             # --help：保持原有 stderr 帮助并以 0 退出，不输出回执 JSON。
             proc = self._run_receipt(fx, "--help")
@@ -1316,6 +1479,7 @@ class TestTerminalReceipt(unittest.TestCase):
             self.assertEqual(doc["action"], "check")
             self.assertEqual(doc["exit_code"], 2)
             self.assertEqual(doc["overall"], "failed")
+            self.assertEqual(doc["phases"], [])
             self.assertIn("check 模式不支持", proc.stderr)
         with isolated_fixture() as fx:
             proc = self._run_receipt(fx, "run", "--mirror", "bogus")
@@ -1323,6 +1487,7 @@ class TestTerminalReceipt(unittest.TestCase):
             doc = json.loads(proc.stdout)
             self.assertEqual(doc["action"], "run")
             self.assertEqual(doc["exit_code"], 2)
+            self.assertEqual(doc["phases"], [])
             self.assertIn("未知 mirror", proc.stderr)
 
 
@@ -1380,3 +1545,137 @@ class TestUpgradeVerdictKeepsProbeAuthoritative(unittest.TestCase):
             self.assertEqual(step[0]["action"], "upgrade-failed")
             self.assertEqual(doc["overall"], "failed")
             self.assertIn("UPGRADE_PATH_MISMATCH", [w["code"] for w in doc["warnings"]])
+
+    def test_upgrade_abort_writes_downstream_not_run(self):
+        """升级阶段失败后中止：下游四项显式 not-run（reason=upstream-failed:upgrade），无 Git/links 专属字段。"""
+        with isolated_fixture() as fx:
+            npm_root = fx.root / "npm-global"
+            pkg = npm_root / "@ast-grep" / "cli"
+            pkg.mkdir(parents=True)
+            (pkg / "package.json").write_text(
+                '{\n  "name": "@ast-grep/cli",\n  "version": "0.51.4"\n}\n', encoding="utf-8"
+            )
+            env = fx.env()
+            env.update(FAKE_NPM_ROOT=str(npm_root), FAKE_NPM_LATEST__ast_grep_cli="0.51.4")
+            proc = subprocess.run(
+                ["bash", str(SCRIPT), "run", "--upgrade", "--no-interrupt"],
+                cwd=fx.project, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            self.assertNotEqual(proc.returncode, 0, proc.stderr)
+            doc = json.loads(proc.stdout)
+            self.assertEqual(
+                [p["phase"] for p in doc["phases"]],
+                ["base-tools", "upgrade", "openspec", "superpowers-git", "superpowers-links", "verify"],
+            )
+            self.assertEqual(phase_by_name(doc, "upgrade")["result"], "failed")
+            for phase in doc["phases"][2:]:
+                self.assertEqual(phase["result"], "not-run")
+                self.assertEqual(phase["reason"], "upstream-failed:upgrade")
+                self.assertNotIn("origin", phase)
+                self.assertNotIn("layers", phase)
+            self.assertEqual(doc["overall"], "failed")
+            self.assertEqual(doc["exit_code"], 1)
+            self.assertIn("UPGRADE_PATH_MISMATCH", [w["code"] for w in doc["warnings"]])
+
+
+class TestUpgradePhaseContract(unittest.TestCase):
+    """升级阶段条目契约：条件阶段、计数不变量、失败摘要与下游 not-run。"""
+
+    UPGRADE_PHASES = ["base-tools", "upgrade", "openspec", "superpowers-git",
+                       "superpowers-links", "verify"]
+
+    def _run(self, fx, *args, **extra_env):
+        env = fx.env()
+        env.update(extra_env)
+        proc = subprocess.run(
+            ["bash", str(SCRIPT), "run", "--upgrade", *args],
+            cwd=fx.project, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        return proc, json.loads(proc.stdout)
+
+    @staticmethod
+    def _install_adapter(fx, version):
+        adapter = fx.home / ".pi" / "agent" / "npm" / "node_modules" / "pi-mcp-adapter"
+        adapter.mkdir(parents=True)
+        (adapter / "package.json").write_text(
+            '{\n  "name": "pi-mcp-adapter",\n  "version": "%s"\n}\n' % version, encoding="utf-8"
+        )
+        return adapter
+
+    def test_all_targets_current_gives_skipped_upgrade_checked(self):
+        """五目标均已最新：upgrade 条目为 skipped/upgrade-checked，skipped=5、updated=0，下游继续。"""
+        with isolated_fixture() as fx:
+            adapter = self._install_adapter(fx, "7.0.1")
+            proc, doc = self._run(
+                fx,
+                FAKE_PI_ADAPTER_DIR=str(adapter),
+                FAKE_NPM_LATEST_pi_mcp_adapter="7.0.1",
+                FAKE_NPM_LATEST__ast_grep_cli="0.40.0",
+                FAKE_NPM_LATEST__colbymchenry_codegraph="0.8.0",
+                FAKE_NPM_LATEST__fission_ai_openspec="1.2.0",
+            )
+            upgrade = phase_by_name(doc, "upgrade")
+            self.assertEqual(upgrade["result"], "skipped")
+            self.assertEqual(upgrade["action"], "upgrade-checked")
+            self.assertEqual(upgrade["skipped"], 5)
+            self.assertEqual(upgrade["updated"], 0)
+            self.assertEqual([p["phase"] for p in doc["phases"]], self.UPGRADE_PHASES)
+
+    def test_normal_mode_upgrade_success_counts_sum_to_five(self):
+        """普通模式跑完五目标：至少一个升级成功时 result=success/upgrade-tools，updated+skipped+失败数=5。"""
+        with isolated_fixture() as fx:
+            adapter = self._install_adapter(fx, "5.4.0")
+            proc, doc = self._run(
+                fx,
+                FAKE_PI_ADAPTER_DIR=str(adapter),
+                FAKE_NPM_LATEST_pi_mcp_adapter="7.0.1",
+                FAKE_PI_UPDATE_TO="7.0.1",
+            )
+            upgrade = phase_by_name(doc, "upgrade")
+            self.assertEqual(upgrade["result"], "success")
+            self.assertEqual(upgrade["action"], "upgrade-tools")
+            self.assertGreaterEqual(upgrade["updated"], 1)
+            failed = [s for s in doc["steps"] if s["action"] == "upgrade-failed"]
+            self.assertEqual(upgrade["updated"] + upgrade["skipped"] + len(failed), 5)
+
+    def test_normal_mode_upgrade_failure_is_partial_and_continues(self):
+        """普通模式某工具升级失败：upgrade 条目为 partial、摘要为固定格式，下游阶段继续执行。"""
+        with isolated_fixture() as fx:
+            adapter = self._install_adapter(fx, "5.4.0")
+            proc, doc = self._run(
+                fx,
+                FAKE_PI_ADAPTER_DIR=str(adapter),
+                FAKE_NPM_LATEST_pi_mcp_adapter="7.0.1",
+            )
+            upgrade = phase_by_name(doc, "upgrade")
+            self.assertEqual(upgrade["result"], "partial")
+            self.assertEqual(upgrade["error"], "pi-mcp-adapter: 7.0.1 → 5.4.0")
+            self.assertEqual([p["phase"] for p in doc["phases"]], self.UPGRADE_PHASES)
+            for phase in doc["phases"][2:]:
+                self.assertNotEqual(phase["result"], "not-run")
+
+    def test_first_upgrade_target_failure_aborts_without_fake_skips(self):
+        """--no-interrupt 下首个升级目标即失败：skipped=0、updated=0，下游四项 not-run。"""
+        with isolated_fixture() as fx:
+            proc, doc = self._run(fx, "--no-interrupt", FAKE_NPM_LATEST__ast_grep_cli="0.51.4")
+            upgrade = phase_by_name(doc, "upgrade")
+            self.assertEqual(upgrade["skipped"], 0)
+            self.assertEqual(upgrade["updated"], 0)
+            downstream = [p for p in doc["phases"] if p["phase"] not in ("base-tools", "upgrade")]
+            self.assertEqual(len(downstream), 4)
+            for phase in downstream:
+                self.assertEqual(phase["result"], "not-run")
+                self.assertEqual(phase["reason"], "upstream-failed:upgrade")
+
+    def test_normal_mode_upgrade_success_then_downstream_partial_has_no_not_run(self):
+        """普通模式升级成功但下游阶段失败：不得产生 not-run 条目。"""
+        with isolated_fixture("openspec-wrong-pi-count") as fx:
+            adapter = self._install_adapter(fx, "5.4.0")
+            proc, doc = self._run(
+                fx,
+                FAKE_PI_ADAPTER_DIR=str(adapter),
+                FAKE_NPM_LATEST_pi_mcp_adapter="7.0.1",
+                FAKE_PI_UPDATE_TO="7.0.1",
+            )
+            self.assertEqual(phase_by_name(doc, "upgrade")["result"], "success")
+            self.assertNotIn("not-run", {p["result"] for p in doc["phases"]})

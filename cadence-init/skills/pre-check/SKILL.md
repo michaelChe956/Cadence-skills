@@ -36,25 +36,29 @@ cd "<PROJECT_ROOT>" && bash "<PRE_CHECK_SH>" run [--mirror cn] [--no-interrupt]
 
 `--upgrade` 的升级范围：ast-grep、codegraph、openspec、pi-mcp-adapter 与 uv 本体。pi-mcp-adapter 经 pi 自带的更新机制升级并沿用当前镜像的 npm 源，固定版本写法（`npm:pi-mcp-adapter@x.y.z`）视为用户的有意选择，不改动；升级后版本未追到 latest 按升级失败报告。
 
+`--upgrade` 的升级结果同时体现在 `phases[]` 的 `upgrade` 条目与 `steps[]` 的逐工具项上：`upgrade` phase 给出汇总状态与计数（成功升级数、无需升级数），失败摘要落在 phase `error`，逐工具版本以 `steps[]` 为准；必须核对逐工具结果与汇总是否一致，失败摘要中的版本值应与 `steps[]` 中对应失败项逐字一致。不一致时以脚本回执为准如实呈现，不得由模型侧补写或推测版本号。
+
 脚本调用必须保持项目根 cwd。除显式传入的 `--mirror cn`、`--no-interrupt` 和 `--upgrade` 外，不自行拼接额外流程；报告文件由调用方按既有生命周期管理。
 
 ### 步骤 3：读取 JSON 报告并呈现
 
-读取 `overall`、原有 `steps[]`、五项 `phases[]`、顶层 `warnings[]` 与 `backups[]`，呈现 `result/action/duration_ms/created/updated/skipped/conflicts`；Superpowers phase 呈现 `origin/branch/before_revision/after_revision`。`overall=success` 且五阶段通过才报告完成；重跑以 phase `skipped`/`all-skipped` 和产物无变化证明幂等。
+读取 `overall`、原有 `steps[]`、五项 `phases[]`（传 `--upgrade` 时多一项 `upgrade`，位于 `base-tools` 与 `openspec` 之间）、顶层 `warnings[]` 与 `backups[]`，呈现 `result/action/duration_ms/created/updated/skipped/conflicts`；Superpowers phase 呈现 `origin/branch/before_revision/after_revision`。`overall=success` 且全部阶段通过（`--upgrade` 时含 `upgrade` 项）才报告完成；重跑以 phase `skipped`/`all-skipped` 和产物无变化证明幂等。
+
+呈现 `not-run` 条目时必须说明该阶段未执行，并给出该条目的 `reason`（上游失败为 `upstream-failed:<phase>`、信号中断为 `signal:<SIG>`、非预期退出为 `unexpected-exit:rc=<n>`）；不得把 `not-run` 呈现为已跳过或无变更。
 
 stdout 整份解析为一个 JSON 对象。顶层 `schema` 固定为 `cadence.skill-receipt/v1`，`skill` 为 `pre-check`。`action` 取已解析的 `run` 或 `check`，用法错误使动作无法确定时为 `null`。`run_id` 原样回传环境变量 `CADENCE_SKILL_RUN_ID`，未设置为 `null`，显式空串为 `""`。
 
 `exit_code` 是进程的整数退出码。普通模式出现部分失败时，回执为 `partial / 0`。无人值守模式失败时，`overall` 为 `failed`，`exit_code` 为实际非零值。`--help` 将帮助写入 stderr 并以 0 退出。
 
-脚本在预检期间收到 `SIGHUP`、`SIGINT`（Ctrl+C）或 `SIGTERM` 时，回执为 `failed`，进程与回执的退出码分别为 129、130、143。
+脚本在预检期间收到 `SIGHUP`、`SIGINT`（Ctrl+C）或 `SIGTERM` 时，回执为 `failed`，进程与回执的退出码分别为 129、130、143。正在执行的阶段以 `error="interrupted:<SIG>"` 收尾，该条目只带九个基础字段（不含 Git 与软链的阶段专属字段），其后计划内阶段记为 `not-run`（`reason=signal:<SIG>`）；该阶段可能存在部分写入，呈现时必须如实提示。
 
-`--no-interrupt` 任一 phase failed 或脚本非零立即停止，报告失败原因、已完成 phase 和恢复建议；普通模式也不自行执行未覆盖写入。`unsupported` 必须报告人工处理，不静默回退模型自由编排。
+`--no-interrupt` 任一 phase failed 或脚本非零立即停止，报告失败原因、已完成 phase 和恢复建议；停止时计划内未执行的 phase 会在回执中显式出现为 `result=not-run` 并带 `reason`（上游失败为 `upstream-failed:<phase>`），呈现时必须逐条列出，不得省略或改写为已跳过。普通模式也不自行执行未覆盖写入。`unsupported` 必须报告人工处理，不静默回退模型自由编排。
 
 Playwright 仅用户明确要求时 opt-in，未要求不安装、不写入。API Key 只展示 `your_zhipu_api_key`、`your_minimax_api_key` 占位符和安全提醒，不询问、不收集、不验证真实密钥。
 
 ## 报告与边界说明
 
-脚本报告保留兼容的 `steps[]`，并提供固定顺序的五项 `phases[]`：`base-tools`、`openspec`、`superpowers-git`、`superpowers-links`、`verify`。呈现 phase 时以脚本返回的 `result` 和计数为准，不根据模型侧猜测补写状态。
+脚本报告保留兼容的 `steps[]`，并提供固定顺序的五项 `phases[]`：`base-tools`、`openspec`、`superpowers-git`、`superpowers-links`、`verify`（传 `--upgrade` 时在 `base-tools` 与 `openspec` 之间多一项 `upgrade`）。呈现 phase 时以脚本返回的 `result` 和计数为准，不根据模型侧猜测补写状态。phase 的 `result` 取值集合为 `success`、`partial`、`skipped`、`failed`、`not-run`：`skipped` 表示已执行但无变更，`not-run` 表示未执行。模型不得把 `not-run` 推断为成功或跳过。
 
 普通模式下，失败 phase 可被记录为 `partial` 并继续脚本规定的后续阶段，最终必须如实报告整体状态；这不表示成功，也不允许自行补做脚本未覆盖的写入。`--no-interrupt` 下失败立即阻断下游写入。阶段错误应说明失败原因、已完成 phase 和恢复建议。
 
@@ -89,4 +93,4 @@ OpenSpec CLI 2.1.0 起的初始化与更新需要克隆 GitHub 上对应版本�
 - 基础工具 phase 失败时，按当前模式遵循脚本报告：无人工中断模式停止并返回非零；普通模式保留 `partial`/`failed` 状态和恢复建议。
 - OpenSpec、Superpowers 或复核 phase 失败时，不将失败降级为成功，也不执行脚本之外的替代写入。
 - `unsupported`、冲突、来源不可用或验证失败均须明确标注人工处理边界。
-- 任何完成声明都必须同时满足 `overall=success`、五项 phase 通过和报告中的产物状态要求。
+- 任何完成声明都必须同时满足 `overall=success`、五项 phase 通过和报告中的产物状态要求；传 `--upgrade` 时还须 `upgrade` phase 通过。`not-run` 一律不算通过，中断收尾的 in-flight `failed` 条目同样不算通过。
