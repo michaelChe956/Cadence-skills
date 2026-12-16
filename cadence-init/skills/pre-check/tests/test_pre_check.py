@@ -1324,3 +1324,59 @@ class TestTerminalReceipt(unittest.TestCase):
             self.assertEqual(doc["action"], "run")
             self.assertEqual(doc["exit_code"], 2)
             self.assertIn("未知 mirror", proc.stderr)
+
+
+class TestProbeResolvesPathBinary(unittest.TestCase):
+    """probe_version 必须经 PATH 解析可执行文件，不得被宿主 shell 导出的同名函数遮蔽。"""
+
+    def test_shadowed_probe_uses_path_binary(self):
+        with isolated_fixture() as fx:
+            proc = subprocess.run(
+                ["bash", "-c", 'ast-grep() { printf "ast-grep 9.9.9\\n"; }; export -f ast-grep; exec bash "$1" check', "shim", str(SCRIPT)],
+                cwd=fx.project, env=fx.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            doc = json.loads(proc.stdout)
+            step = [s for s in doc["steps"] if s["name"] == "ast-grep"]
+            self.assertEqual(len(step), 1, doc["steps"])
+            self.assertEqual(step[0]["status"], "ready")
+            self.assertIn("0.40.0", step[0]["version"])
+            self.assertNotIn("9.9.9", step[0]["version"])
+
+    def test_script_wrapper_probe_still_works(self):
+        with isolated_fixture() as fx:
+            proc = subprocess.run(
+                ["bash", str(SCRIPT), "check"], cwd=fx.project, env=fx.env(),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            doc = json.loads(proc.stdout)
+            step = [s for s in doc["steps"] if s["name"] == "codegraph"]
+            self.assertEqual(len(step), 1, doc["steps"])
+            self.assertEqual(step[0]["status"], "ready")
+            self.assertIn("0.8.0", step[0]["version"])
+
+
+class TestUpgradeVerdictKeepsProbeAuthoritative(unittest.TestCase):
+    """升级判定以 PATH 解析到的探针为准：npm 全局包已达 latest 但 PATH 上的可执行文件仍落后，必须记升级失败。"""
+
+    def test_package_at_latest_with_stale_path_binary_still_fails(self):
+        with isolated_fixture() as fx:
+            npm_root = fx.root / "npm-global"
+            pkg = npm_root / "@ast-grep" / "cli"
+            pkg.mkdir(parents=True)
+            (pkg / "package.json").write_text(
+                '{\n  "name": "@ast-grep/cli",\n  "version": "0.51.4"\n}\n', encoding="utf-8"
+            )
+            env = fx.env()
+            env.update(FAKE_NPM_ROOT=str(npm_root), FAKE_NPM_LATEST__ast_grep_cli="0.51.4")
+            proc = subprocess.run(
+                ["bash", str(SCRIPT), "run", "--upgrade", "--no-interrupt"],
+                cwd=fx.project, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            self.assertNotEqual(proc.returncode, 0, proc.stderr)
+            doc = json.loads(proc.stdout)
+            step = [s for s in doc["steps"] if s["name"] == "ast-grep"]
+            self.assertEqual(len(step), 1, doc["steps"])
+            self.assertEqual(step[0]["status"], "failed")
+            self.assertEqual(step[0]["action"], "upgrade-failed")
+            self.assertEqual(doc["overall"], "failed")
+            self.assertIn("UPGRADE_PATH_MISMATCH", [w["code"] for w in doc["warnings"]])

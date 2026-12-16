@@ -1468,8 +1468,20 @@ log "${C_BLU}🐍 python index:${C_NC} $CADENCE_PY_INDEX"
 
 # --- 通用辅助 ---
 
-# 执行命令并输出首行版本号；命令退出码非零或无输出时返回非零，不打印到 stdout/stderr（避免污染 JSON）
+# 执行命令并输出首行版本号；命令退出码非零或无输出时返回非零，不打印到 stdout/stderr（避免污染 JSON）。
+# 解析固定走 PATH 可执行文件（type -P 跳过 alias/function/builtin）：宿主 shell 注入的同名函数或内建
+# 会遮蔽 npm 装出的真实二进制，直接执行裸命令名会读到遮蔽体的版本。唯一例外是本脚本自带的包装函数
+# codegraph_cli（无同名 PATH 可执行文件）；其余名字解析不到 PATH 可执行文件即视为未安装。
 probe_version() {
+  _cmd="$1"; shift
+  _bin="$(type -P "$_cmd" 2>/dev/null)" || _bin=""
+  if [ -n "$_bin" ]; then
+    set -- "$_bin" "$@"
+  elif [ "$_cmd" != "codegraph_cli" ]; then
+    return 1
+  else
+    set -- "$_cmd" "$@"   # shift 已移除命令名，按名字调用包装函数前放回
+  fi
   # 先单独执行命令并保留退出码（管道会丢失原命令退出码，导致误判 ready）
   _out="$("$@" 2>/dev/null)"
   _rc=$?
@@ -1718,6 +1730,7 @@ npm_latest() {
 # 升级某个 npm 工具：<显示名> <包名> <探测命令...>
 upgrade_npm_tool() {
   _name="$1"; _pkg="$2"; shift 2
+  _pkgver=""; _npm_root=""   # npm 全局包版本与全局根：仅作升级失败时的诊断佐证
   _cur="$(probe_version "$@")" || return 0   # 未安装则跳过升级（安装归 do_*）
   _lat="$(npm_latest "$_pkg")"
   [ -n "$_lat" ] || { log "${C_YEL}⚠️  $_name 无法查询 latest，跳过升级${C_NC}"; return 0; }
@@ -1731,12 +1744,20 @@ upgrade_npm_tool() {
         add_step "$_name" "upgraded" "upgraded" "$_new" "from=$_cur to=$_new source=$CADENCE_NPM_REGISTRY"
         return 2   # 返回 2 表示已升级
       fi
+      # npm 安装成功但探针仍落后 latest：只记录 npm 全局包版本作为诊断佐证。
+      # 探针已按 PATH 可执行文件解析（见 probe_version），它落后即用户实际调用的 CLI 仍落后，
+      # 因此不得据此判升级成功——失败判定保持不变，仅在失败时给出前缀/PATH 不一致的线索。
+      _npm_root="$(npm root -g 2>/dev/null)" || _npm_root=""
+      [ -z "$_npm_root" ] || _pkgver="$(_pkg_json_version "$_npm_root/$_pkg/package.json")"
     fi
     # 升级失败：计入 FAILED_COUNT 让 overall 反映失败；记录 failed，不谎报 upgraded
     _new="$(probe_version "$@")"
     FAILED_COUNT=$((FAILED_COUNT + 1))
     remove_step "$_name"
     add_step "$_name" "failed" "upgrade-failed" "$_new" "升级 $_lat 失败，当前 ${_new:-未知}"
+    if [ -n "$_pkgver" ] && ! _ver_lt "$_pkgver" "$_lat"; then
+      add_warning "UPGRADE_PATH_MISMATCH" "$_name 的 npm 全局包已是 $_pkgver（latest $_lat），但探针仍报 ${_new:-未知}；可能存在 npm 全局前缀与 PATH 不一致，或探针链路被 shell 函数/内建遮蔽" "$_npm_root/$_pkg/package.json"
+    fi
     log "${C_RED}❌ $_name 升级失败（目标 ${_lat}，当前 ${_new:-未知}）${C_NC}"
     if [ "$NO_INTERRUPT" = "1" ]; then
       err "🛑 no-interrupt 模式：升级失败立即终止"
