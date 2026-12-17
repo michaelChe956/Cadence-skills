@@ -1491,6 +1491,7 @@ def classify_l1(path: Path, v1_source: str, known_versions: dict) -> str:
 _RETIRED_CONTEXT_LINES = {
     "brainstorming 的确认结果必须持久化到 OpenSpec；OpenSpec 书面契约获批后才能调用 writing-plans。",
     "已存在 OpenSpec change 的多步实施必须先有位于 cadence/plans/ 的已确认 Plan；Plan 只能展开契约，不能重新定义范围、架构或验收。",
+    "交付和恢复以送审版为依据，核对最终版本的全部差异已按代理协议核验且阻断已关闭，沿用已记录的人工决定和有效结论。",
 }
 _RETIRED_ARTIFACT_RULES = {
     "proposal": {

@@ -16,6 +16,12 @@ OLD_CONTEXT = 'brainstorming 的确认结果必须持久化到 OpenSpec；OpenSp
 OLD_PLAN = '已存在 OpenSpec change 的多步实施必须先有位于 cadence/plans/ 的已确认 Plan；Plan 只能展开契约，不能重新定义范围、架构或验收。'
 OLD_PROPOSAL = 'proposal 必须来自已经过用户确认的 brainstorming 结果。'
 OLD_L1 = '4. 用户审阅 OpenSpec 契约后，下一 Skill 必须是 `writing-plans`。'
+# v2 模板 context 第 8 条逻辑行（去掉 YAML 缩进后的整行），被 v3 复核契约表述取代。
+OLD_CONTEXT_LINE = '交付和恢复以送审版为依据，核对最终版本的全部差异已按代理协议核验且阻断已关闭，沿用已记录的人工决定和有效结论。'
+# 近似用户句：整行不等于旧句，必须保留。
+NEAR_USER_CONTEXT_LINE = OLD_CONTEXT_LINE + '（仅适用历史部署）'
+USER_CONTEXT_LINE = '本项目保留的领域上下文。'
+USER_TASK_RULE = '本项目提案规则：附上工单号。'
 
 
 def snapshot(root):
@@ -149,3 +155,75 @@ class WorkflowUpgradeTests(unittest.TestCase):
 
     def test_upgrade_with_local_baseline(self):
         self.upgrade_entry_and_rule(True)
+
+    def test_openspec_context_retired_line_migrates_exactly(self):
+        """OpenSpec context 旧句按字段级精确迁移：旧整行退役、近似用户句保留、新行唯一。"""
+        path = self.root / 'openspec/config.yaml'
+        path.parent.mkdir()
+        old = {
+            'schema': 'spec-driven',
+            'context': '\n'.join([OLD_CONTEXT_LINE, NEAR_USER_CONTEXT_LINE, USER_CONTEXT_LINE]),
+            'rules': {'tasks': [USER_TASK_RULE]},
+            'x-project': {'owner': '平台组'},
+        }
+        original_text = yaml.safe_dump(old, allow_unicode=True)
+        path.write_text(original_text, encoding='utf-8')
+
+        # 模板新行按计数断言定位：改模板前为 0 条 → 明确断言失败（非 StopIteration）。
+        tpl = yaml.safe_load(
+            (SKILL / 'references/openspec/config.yaml').read_text(encoding='utf-8')
+        )
+        new_lines = [line for line in tpl['context'].splitlines() if '复核契约' in line]
+        self.assertEqual(len(new_lines), 1, '模板尚无含复核契约的新行')
+        NEW_LINE = new_lines[0]
+        self.assertNotIn('代理协议', NEW_LINE, '新行不得残留代理协议表述')
+
+        # 预演：零写入，且备份需求覆盖 S7 配置资产。
+        before = snapshot(self.root)
+        preview = self.run_cli('dry-run')
+        self.assertEqual(snapshot(self.root), before, 'dry-run 必须零写入')
+        planned = set(preview['planned_backups'])
+        self.assertIn('openspec/config.yaml', planned, '预演备份需求未覆盖 S7 配置资产')
+
+        # 发布：apply 备份屏障与预演备份需求完全一致（两边统一为相对项目根后做相等断言），
+        # 归档文件存在且内容为改写前原文。
+        report = self.run_cli('apply')
+        root_resolved = self.root.resolve()
+        applied = set()
+        for entry in report['backups']:
+            applied.add(str(Path(entry['file']).resolve().relative_to(root_resolved)))
+            self.assertTrue(Path(entry['backup']).exists(), entry)
+        self.assertEqual(planned, applied, f'预演备份 {planned} 与发布备份 {applied} 不一致')
+        config_backup = next(entry['backup'] for entry in report['backups']
+                              if Path(entry['file']).resolve() == (root_resolved / 'openspec/config.yaml'))
+        self.assertEqual(Path(config_backup).read_text(encoding='utf-8'), original_text)
+
+        # 迁移结果：旧整行 0 次、近似用户句保留、新行 1 次、项目自定义键与用户规则保留。
+        new = yaml.safe_load(path.read_text(encoding='utf-8'))
+        lines = new['context'].splitlines()
+        self.assertNotIn(OLD_CONTEXT_LINE, lines, '旧完整行未退役')
+        self.assertEqual([line for line in lines if '代理协议' in line],
+                         [NEAR_USER_CONTEXT_LINE], '近似用户句必须保留')
+        self.assertEqual(lines.count(NEW_LINE), 1, '新行必须且只能出现 1 次')
+        self.assertIn(USER_CONTEXT_LINE, lines)
+        self.assertEqual(new['x-project'], old['x-project'])
+        self.assertIn(USER_TASK_RULE, new['rules']['tasks'])
+
+        # S7 资产在 report["steps"] 的 s7_openspec_config 中；S7 动作不出现在 planned_actions。
+        s7_steps = [step for step in report['steps'] if step['name'] == 's7_openspec_config']
+        self.assertEqual(len(s7_steps), 1)
+        self.assertIn('openspec/config.yaml', [asset['path'] for asset in s7_steps[0]['assets']])
+        self.assertNotIn('openspec/config.yaml', [a['path'] for a in preview['planned_actions']],
+                         'S7 动作不得用 planned_actions 判断')
+
+        # 动作路径对账：dry-run 的 would-overwrite ↔ apply 的 overwritten，
+        # overlay-extracted 两侧同名；两侧 path 集合必须一致。
+        dry_paths = {a['path'] for a in preview['planned_actions']
+                     if a['action'] in ('would-overwrite', 'overlay-extracted')}
+        apply_actions = [a for step in report['steps'] for a in (step.get('actions') or [])]
+        apply_paths = {a['path'] for a in apply_actions
+                       if a['action'] in ('overwritten', 'overlay-extracted')}
+        self.assertEqual(dry_paths, apply_paths, '预演与发布的动作路径集合不一致')
+        self.assertEqual(dry_paths, set(), '夹具项目本次无 S3 资产变更，两侧动作集合应为空')
+
+        self.assert_rerun()
