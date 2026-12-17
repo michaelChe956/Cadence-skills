@@ -34,7 +34,7 @@
 | 主题 | v3 语义 |
 |---|---|
 | L0 版本 | 当前 **v6**，受支持旧版 **v0、v1、v2、v3、v4、v5**；v1~v5 仅在完整受管区块与 `references/rules/l0-history/agent-routing-kernel-<版本>.md` 逐字一致时判定可升级，v0 成对标记按无规范源例外升级 |
-| L1 版本 | 当前 **v2**，受支持旧版 **v1**；旧 v1 的完整正文在 `references/rules/l1-history/`（长文、简版、带 frontmatter 版）；优先取 manifest 基线，无基线时按实装版本及原文位置区分框架与项目内容。自动区只清理可由历史框架输入或项目旧文件归档精确重放的提取批次 |
+| L1 版本 | 当前 **v3**，受支持旧版 **v1、v2**；旧 v1 与 v2 的完整正文在 `references/rules/l1-history/`（v1 长文、简版、带 frontmatter 版与 v2 两份正文；同一版本标记可对应多份历史正文）；优先取 manifest 基线，无基线时按实装版本及原文位置区分框架与项目内容。自动区只清理可由历史框架输入或项目旧文件归档精确重放的提取批次 |
 | 默认角色迁移 | 重跑时，`AGENTS.md` 首个「默认角色」小节内与旧模板完全一致的 Coding 项目条目更新为现行文案。保留项目自定义内容和围栏示例，修改前按 S4 备份归档 |
 | OpenSpec 迁移 | 合并前按**所属字段**精确移除已退役的框架条款（context 按完整行，proposal/design/specs/tasks 按该字段的完整规则项），再走既有去重追加合并；用户 context、额外规则、扩展字段、独立覆盖规则与提交开关保留 |
 | 人工确认 | 免确认只是任务级策略：只免除本任务剩余人工确认，Design 独立双审与同版联合双审仍各执行一次 |
@@ -116,7 +116,7 @@
 - **OS-N3 结构/类型不兼容处理**：同 OS-03。
 - **OS-N4 候选处理不取消备份**：发现需备份分支时必须先成功备份，再对候选执行规范化/合并/无效键移除；必要备份失败时终止，候选不发布，原文件不变。
 - **OS-N5 schema 保留**：预检通过后在候选中保留已有 `schema`；未设置 `schema` 时写入 `spec-driven`。
-- **OS-N6 context 追加**：先按完整行移除已退役的框架 context 行（模板历史 context 共 5 行，其中 2 条工作流条款已退役），再按完整行去重追加模板的 Cadence 协作 context（以当前模板为准，见 §11.7 修正说明），保留原有顺序以及项目技术栈、领域知识和其他上下文。
+- **OS-N6 context 追加**：先按完整行移除已退役的框架 context 行（历史 5 行模板中退役 2 条工作流条款，#119 之后的 8 行模板中新增退役 1 条，合计 3 条），再按完整行去重追加模板的 Cadence 协作 context（以当前模板为准，见 §11.7 修正说明），保留原有顺序以及项目技术栈、领域知识和其他上下文。
 - **OS-N7 artifact 数组追加**：先在 proposal、design、specs、tasks 各自数组内移除属于该 artifact 的已退役完整规则项，再按完整字符串去重追加模板规则，保留各 artifact 下的项目额外规则和原有顺序；同文规则出现在其他 artifact 字段时保留。
 - **OS-N8 `rules.apply` 处理**：同 OS-04；禁止创建 `rules.apply`，也不得虚构 apply artifact。
 - **OS-N9 YAML 无法可靠解析**：同 OS-05；不得静默重写。
@@ -132,22 +132,22 @@
 > 来源：现行 `SKILL.md` 第 677-689 行（"OpenSpec 与 Superpowers 协作规则增量处理"节，数据行 681-687；辅助条款 L1-B1/L1-B2 在 SKILL 689 行）。
 > 适用模式：两模式。
 
-仅处理带 `cadence-framework-rule:openspec-superpowers-workflow` 标记的 L1 文件；普通规则不覆盖策略见 §5 RF 表。当前框架版本为 **v2**，受支持旧版为 **v1**（历史完整正文在 `references/rules/l1-history/`，含长文、简版与带 frontmatter 版）。标记只用于候选版本定位，最终识别必须比较完整文件内容。
+仅处理带 `cadence-framework-rule:openspec-superpowers-workflow` 标记的 L1 文件；普通规则不覆盖策略见 §5 RF 表。当前框架版本为 **v3**，受支持旧版为 **v1、v2**（历史完整正文在 `references/rules/l1-history/`，含 v1 长文、简版、带 frontmatter 版与 v2 两份正文；同一版本标记可对应多份历史正文）。标记只用于候选版本定位，最终识别必须比较完整文件内容。
 
 | 行 ID | 资产 | 冲突状态 | 普通模式动作 | no-interrupt 动作 | 备份要求 | 报告要求 | 对应测试 ID |
 |-------|------|----------|--------------|-------------------|----------|----------|-------------|
-| L1-01 | `.claude/rules/openspec-superpowers-workflow.md` | 文件不存在 | 创建 v2（内容与框架 v2 规范源逐字一致） | 同普通模式（两模式同动作） | 无（无原文件） | 报告创建路径与版本 v2 | `it-s3-l1-create` |
-| L1-02 | 同上 | 文件完整内容与当前框架 v2 一致 | 跳过 | 同普通模式（两模式同动作） | 无（不改文件） | 报告幂等跳过、判定 `current` | `ut-classify_l1-current` / `it-s3-l1-idempotent` |
-| L1-03 | 同上 | 完整内容与 `references/rules/l1-history/` 中任一历史 v1 正文逐字一致 | 备份后升级为当前 v2 | 同普通模式（两模式同动作） | 按 L1-B1 复制归档（§11.1）；归档失败终止且不得替换原文件 | 报告判定 `old-version`、归档路径、升级到 v2 | `ut-classify_l1-old-version` / `it-s3-l1-upgrade` / `test_workflow_upgrade.py::test_upgrade_without_local_baseline` |
-| L1-04 | 同上 | 仅受支持旧版本标记匹配但完整内容与对应旧版规范不同 | 归入"与任何已知框架版本不匹配"；备份后以框架 v2 替换并报告（两模式同动作，不经用户决策） | 同普通模式（两模式同动作） | 两模式均先成功备份（L1-B1，§11.1）；备份失败终止 | 报告判定 `mismatch`（非 `old-version`）与备份路径、替换结果 | `ut-classify_l1-old-marker-drift` / `it-s3-l1-old-marker-drift`（仅单测覆盖：同 L1-03 的 mismatch 分支无法集成复现，待补）/ `it-s3-l1-drift-normal-replaced` |
-| L1-05 | 同上 | 当前 v2 标记存在但完整内容不同 | 同 L1-04：归入"不匹配"，备份后以框架 v2 替换并报告（两模式同动作，不经用户决策） | 同普通模式（两模式同动作） | 同 L1-04 | 报告判定 `mismatch`；不得仅凭标记当作 `current` 跳过 | `ut-classify_l1-v1-marker-drift` / `it-l1-drift-replace` / `it-s3-l1-drift-normal-replaced` |
-| L1-06 | 同上 | 文件无标记或与已知版本不匹配 | 归入"与任何已知框架版本不匹配"；备份后以框架 v2 替换并报告（两模式同动作，不经用户决策） | 同普通模式（两模式同动作） | 两模式均先成功备份（L1-B1，§11.1）；备份失败终止 | 报告判定 `unmarked`；两模式分支动作符合表义 | `ut-classify_l1-unmarked` / `it-l1-unknown-replace` / `it-s3-l1-drift-normal-replaced` |
+| L1-01 | `.claude/rules/openspec-superpowers-workflow.md` | 文件不存在 | 创建 v3（内容与框架 v3 规范源逐字一致） | 同普通模式（两模式同动作） | 无（无原文件） | 报告创建路径与版本 v3 | `it-s3-l1-create` |
+| L1-02 | 同上 | 文件完整内容与当前框架 v3 一致 | 跳过 | 同普通模式（两模式同动作） | 无（不改文件） | 报告幂等跳过、判定 `current` | `ut-classify_l1-current` / `it-s3-l1-idempotent` |
+| L1-03 | 同上 | 完整内容与 `references/rules/l1-history/` 中任一历史 v1 或 v2 正文逐字一致 | 备份后升级为当前 v3 | 同普通模式（两模式同动作） | 按 L1-B1 复制归档（§11.1）；归档失败终止且不得替换原文件 | 报告判定 `old-version`、归档路径、升级到 v3 | `ut-classify_l1-old-version` / `it-s3-l1-upgrade` / `test_workflow_upgrade.py::test_upgrade_without_local_baseline` |
+| L1-04 | 同上 | 仅受支持旧版本标记匹配但完整内容与对应旧版规范不同 | 归入"与任何已知框架版本不匹配"；备份后以框架 v3 替换并报告（两模式同动作，不经用户决策） | 同普通模式（两模式同动作） | 两模式均先成功备份（L1-B1，§11.1）；备份失败终止 | 报告判定 `mismatch`（非 `old-version`）与备份路径、替换结果 | `ut-classify_l1-old-marker-drift` / `it-s3-l1-old-marker-drift`（仅单测覆盖：同 L1-03 的 mismatch 分支无法集成复现，待补）/ `it-s3-l1-drift-normal-replaced` |
+| L1-05 | 同上 | 当前 v3 标记存在但完整内容不同 | 同 L1-04：归入"不匹配"，备份后以框架 v3 替换并报告（两模式同动作，不经用户决策） | 同普通模式（两模式同动作） | 同 L1-04 | 报告判定 `mismatch`；不得仅凭标记当作 `current` 跳过 | `ut-classify_l1-v1-marker-drift` / `it-l1-drift-replace` / `it-s3-l1-drift-normal-replaced` |
+| L1-06 | 同上 | 文件无标记或与已知版本不匹配 | 归入"与任何已知框架版本不匹配"；备份后以框架 v3 替换并报告（两模式同动作，不经用户决策） | 同普通模式（两模式同动作） | 两模式均先成功备份（L1-B1，§11.1）；备份失败终止 | 报告判定 `unmarked`；两模式分支动作符合表义 | `ut-classify_l1-unmarked` / `it-l1-unknown-replace` / `it-s3-l1-drift-normal-replaced` |
 | L1-07 | 同上任意需 L1 备份的分支 | 任何需要 L1 备份的分支备份失败 | 终止且不得替换原文件 | 同普通模式（两模式同动作） | 备份失败本身即终止条件 | 报告失败备份路径、失败原因、原文件不变 | `it-s3-l1-backup-failure-preserved` |
 
 **辅助条款（L1-B1/L1-B2，SKILL 689 行）**：
 
 - **L1-B1 复制归档**：需要备份时复制到 `cadence/legacy/<时间戳[-N]>/.claude/rules/openspec-superpowers-workflow.md`，原位文件不动；归档失败终止且不得替换原文件。
-- **L1-B2 标记仅用于定位**：`cadence-framework-rule:openspec-superpowers-workflow` 标记只用于候选版本定位；最终识别必须比较完整文件内容，不得仅凭标记把文件识别为当前或受支持旧版，也不得把无标记文件当作已知框架版本覆盖。旧版 v1 的完整正文以 `references/rules/l1-history/` 为准；无本地基线时按历史完整行区分旧框架正文与用户改写，无法归属的内容保留并按现有覆盖机制提示。
+- **L1-B2 标记仅用于定位**：`cadence-framework-rule:openspec-superpowers-workflow` 标记只用于候选版本定位；最终识别必须比较完整文件内容，不得仅凭标记把文件识别为当前或受支持旧版，也不得把无标记文件当作已知框架版本覆盖。旧版 v1 与 v2 的完整正文以 `references/rules/l1-history/` 为准；无本地基线时按历史完整行区分旧框架正文与用户改写，无法归属的内容保留并按现有覆盖机制提示。
 
 ## 4. L0 入口增量（L0-01~07）
 
@@ -346,7 +346,7 @@ L0 更新先完成 CLAUDE.md 与 AGENTS.md 的统一预检，收集本次全部�
 **2026-08-19 权威化裁决（change `rule-config-authoritative-overwrite`）**：六类原 A 类冲突全部转为**两模式确定性动作**，不再经用户决策、不再产生交互冲突：
 
 - **RF-05 框架受管规则文件 drift**：两模式统一为屏障归档+`atomic_write` 模板（`authoritative-overwrite`）。
-- **L1-04/L1-05/L1-06 协作规则 drift/unmarked**：两模式统一为备份后以框架 v2 替换。
+- **L1-04/L1-05/L1-06 协作规则 drift/unmarked**：两模式统一为备份后以框架 v3 替换。
 - **L0-03 受管区块 drift**：两模式统一为纳入备份屏障后以规范源当前 v6 替换。
 - **L0-06 单侧/顺序错误子分支**：与混合版本/重复区块一样按确定性安全归并执行。
 - **OS-03 结构/类型不兼容、OS-05 YAML 无法解析**：两模式统一为先归档，成功后以模板内容原子替换原位。
@@ -392,7 +392,7 @@ L0 更新先完成 CLAUDE.md 与 AGENTS.md 的统一预检，收集本次全部�
 
 - **context**：按完整逻辑行匹配移除；带前后缀或仅含相同关键词的用户行保留。
 - **artifact 规则**：只在与其所属 artifact 字段一致的数组内按完整项匹配移除；同文规则出现在其他 artifact 字段时保留。
-- **退役清单**：脚本以字段级常量保存，取值精确等于改动前 `references/openspec/config.yaml` 的旧条款（context 旧行 2 条；proposal/design/specs/tasks 各 1~2 条）。
+- **退役清单**：脚本以字段级常量保存，取值精确等于改动前 `references/openspec/config.yaml` 的旧条款（context 旧行 3 条；proposal/design/specs/tasks 各 1~2 条）。
 - **保留项**：用户 context、额外规则、扩展字段、独立覆盖规则、`rules.apply` 处理与产物自动提交开关均按现行策略不变。
 - **一致性**：dry-run 的 `_filter_backup_needs` 与 S7 apply 使用同一 `merge_yaml` 候选判断是否需要归档发布。
 - **对应测试**：`tests/test_workflow_upgrade.py::test_exact_field_scoped_migration`、`tests/test_workflow_upgrade.py::test_fresh_project_and_rerun`。
@@ -440,3 +440,5 @@ L0 更新先完成 CLAUDE.md 与 AGENTS.md 的统一预检，收集本次全部�
 **2026-08-19 定位自包含化对账（change rule-config-self-contained-templates）**：模板三级定位（在线/离线/glob）删除，改为 skill 目录单源；it-s2-templates-missing 反转为 it-s2-skill-self-contained；TestLocateTemplates 六用例重写为 ut-locate_templates-skill-dir/-incomplete/-no-home/-ignore-stale-marketplace。
 
 **2026-11-25 工作流升级对账（change joint-change-plan-review）**：L0 当前版本升至 v6（v5 规范源归档进 `references/rules/l0-history/`），L1 当前版本升至 v2（旧 v1 完整正文归档进 `references/rules/l1-history/`，含长文、简版与带 frontmatter 版）；OpenSpec 合并语义改为先按所属字段精确移除退役框架条款、再走去重追加合并（§11.7）；v3 语义覆盖见 §0.1，L0-04/L1-03 行补引 `tests/test_workflow_upgrade.py` 的升级用例。
+
+**2026-12-16 双审执行机制去耦对账（change decouple-dual-review-execution）**：L1 当前版本升至 v3（受支持旧版 v1、v2）；已分发 v2 正文补入历史来源 `references/rules/l1-history/`（`workflow-v2-e9004587.md`），与既有 v1 快照共同构成旧版正文来源，同一版本标记可对应多份历史正文；OpenSpec context 退役行由 2 条增至 3 条（§11.7、OS-N6）；双审要求改为 Cadence 定义审查契约、客户端提供执行方式，缺少两份独立审查时停在待审。

@@ -4,6 +4,8 @@
   * 旧 CLI 连续升级把历史框架行（含人工确认门槛）误写入用户 overlay 自动区；
   * 无本地基线时用历史行全局并集剔除，误删用户追加章节正文。
 旧 CLI 从本仓 ``462e56cf`` 归档到临时位置运行；报告文件始终落在项目根之外。
+另锁 L1 v3 模板契约（双审结果契约由 Cadence 定义、执行方式归宿主），以及
+已分发 v2 正文（``workflow-v2-e9004587``）升 v3 的四格迁移结果。
 """
 
 import hashlib
@@ -11,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -30,10 +33,32 @@ OLD_COMMIT = '462e56cf'
 
 EF3F = (HISTORY / 'workflow-v1-ef3fb2d6.md').read_text(encoding='utf-8')
 F681 = (HISTORY / 'workflow-v1-f681c587.md').read_text(encoding='utf-8')
+DISTRIBUTED_V2 = (HISTORY / 'workflow-v2-e9004587.md').read_text(encoding='utf-8')
+V2_USER_LINE = '项目覆盖：迁移申请附上工单。'
+OVERLAY_SKELETON = ('## 用户新增', '## 用户替换', '## 用户禁用', '（无）')
 OLD_L1 = '4. 用户审阅 OpenSpec 契约后，下一 Skill 必须是 `writing-plans`。'
 OLD_GATE = '用户审阅 OpenSpec 书面契约后，下一 Skill 必须是 `writing-plans`。'
 MANUAL = '# 合规覆盖\n\n财务项目需要财务负责人验收。\n'
 USER_APPENDIX = '\n## 九、用户补充\n\n- 用户当前明确指令与既有契约冲突时停止，先更新权威产物。\n'
+V3_MARKER = '<!-- cadence-framework-rule:openspec-superpowers-workflow:v3 -->'
+REQUIRED_PHRASES = (
+    '待审',
+    '两名审查者或两个独立会话',
+    '执笔人不得复核自己材料的实质结论',
+    '不构成独立复核',
+    '实施位置或测试路径',
+    '按宿主机制派审',            # scenario「宿主提供独立审查上下文时按宿主机制派审」
+    '在独立上下文中形成判断',      # scenario「双审的独立性与记录要素」
+    '不互相传阅',                 # scenario「双审的独立性与记录要素」
+)
+# 规则正文不得点名配置仓库、角色、模型、轮转、派工比例，也不得指向宿主用户级配置路径。
+FORBIDDEN_TERMS = (
+    'cadence-subagents-config',
+    '轮转', '轮换', '派工比例',
+    '~/', '.agents/', '.omp/',
+)
+FORBIDDEN_ROLE = re.compile(r'\b[a-z0-9]+-(task|reviewer|checker|auditor|critic)\b')
+FORBIDDEN_MODEL = re.compile(r'\b(glm-|deepseek|minimax-|gpt-|claude-|kimi-k|gemini|qwen)', re.I)
 
 
 def snapshot(root):
@@ -89,7 +114,39 @@ def record_base(root, rel, text):
     )
 
 
-class OverlayHistoryCliTests(unittest.TestCase):
+class L1TemplateContractTests(unittest.TestCase):
+    def read_template(self):
+        return (SKILL / 'references/rules' / L1_NAME).read_text(encoding='utf-8')
+
+    def test_v3_template_and_projection(self):
+        template = self.read_template()
+        projection = (REPO / '.claude/rules' / L1_NAME).read_text(encoding='utf-8')
+        self.assertEqual(template, projection)
+        self.assertIn(V3_MARKER, template)
+        self.assertNotIn('openspec-superpowers-workflow:v2 -->', template)
+        self.assertNotIn('cadence-subagents-config', template)
+        for phrase in REQUIRED_PHRASES:
+            self.assertIn(phrase, template)
+
+    def test_v3_template_names_no_external_dispatch_entity(self):
+        template = self.read_template()
+        for term in FORBIDDEN_TERMS:
+            self.assertNotIn(term, template)
+        for pattern in (FORBIDDEN_ROLE, FORBIDDEN_MODEL):
+            self.assertIsNone(pattern.search(template), pattern.search(template))
+
+
+def action_paths(actions, action):
+    return {entry['path'] for entry in actions if entry['action'] == action}
+
+
+def action_branches(actions, action):
+    return {entry['path']: entry.get('branch') for entry in actions if entry['action'] == action}
+
+
+class CliProjectTestCase(unittest.TestCase):
+    """在临时项目中运行 rule-config CLI；报告文件始终落在项目根之外。"""
+
     def setUp(self):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
@@ -114,6 +171,8 @@ class OverlayHistoryCliTests(unittest.TestCase):
         self.assertEqual(self.run_cli(SCRIPT, 'apply').get('backups'), [])
         self.assertEqual(snapshot(self.root), before)
 
+
+class OverlayHistoryCliTests(CliProjectTestCase):
     def test_sequential_upgrade_removes_old_framework_gate(self):
         old_script = extract_old_skill(self.home / 'old-skill')
         rules = self.root / '.claude/rules'
@@ -171,9 +230,9 @@ class OverlayHistoryCliTests(unittest.TestCase):
             '- 用户当前明确指令与既有契约冲突时停止，先更新权威产物。', overlay,
         )
         self.assertIn('## 用户新增', overlay)
-        # 当前项目所用旧模板已退役为 v2，且旧框架行未混入用户区。
+        # 当前项目所用旧模板已退役为 v3，且旧框架行未混入用户区。
         main = (rules / L1_NAME).read_text(encoding='utf-8')
-        self.assertIn('openspec-superpowers-workflow:v2 -->', main)
+        self.assertIn('openspec-superpowers-workflow:v3 -->', main)
         self.assertNotIn(OLD_L1, overlay)
         self.assert_rerun()
 
@@ -282,6 +341,115 @@ class HistoricalRecognitionTests(unittest.TestCase):
         self.assertIsNotNone(base)
         self.assertIn(OLD_L1, base)
         self.assertNotIn('项目覆盖：迁移申请附上工单。', base)
+
+    def test_distributed_v2_snapshot_is_known_version(self):
+        path = HISTORY / 'workflow-v2-e9004587.md'
+        self.assertEqual(
+            hashlib.sha256(path.read_bytes()).hexdigest(),
+            '455bbd9dfd3c24d520d134e563da3c4a9c6ee58be6a6bb2e37b34e7108a35867',
+        )
+        self.assertIn('workflow-v2-e9004587', self.rc.KNOWN_L1_VERSIONS)
+        self.assertEqual(
+            self.rc._l1_marker(self.rc.KNOWN_L1_VERSIONS['workflow-v2-e9004587']),
+            '<!-- cadence-framework-rule:openspec-superpowers-workflow:v2 -->',
+        )
+
+
+class DistributedV2UpgradeTests(CliProjectTestCase):
+    """已分发 v2 正文升 v3 的四格回归钉：分类、基线来源、overlay 与预演/发布对账。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rc = load_rule_config()
+        cls.template = (SKILL / 'references/rules' / L1_NAME).read_text(
+            encoding='utf-8',
+        )
+
+    @staticmethod
+    def s3_step(report):
+        return next(step for step in report['steps'] if step['name'] == 's3_rules_files')
+
+    def assert_upgrade_grid(self, with_baseline, with_user_line, conflict, origin):
+        rules = self.root / '.claude/rules'
+        rules.mkdir(parents=True)
+        existing = DISTRIBUTED_V2 + (V2_USER_LINE + '\n' if with_user_line else '')
+        (rules / L1_NAME).write_text(existing, encoding='utf-8')
+        overlay = rules / f'user-{L1_NAME}'
+        overlay.write_text(MANUAL, encoding='utf-8')
+        if with_baseline:
+            record_base(self.root, L1_REL, DISTRIBUTED_V2)
+
+        # 基线来源直接取自同一判定函数；纯框架场景没有 overlay 记录可供推断。
+        base = self.rc._rule_overlay_base(self.root, L1_REL, existing, self.template)
+        self.assertEqual(base, (DISTRIBUTED_V2, origin))
+
+        before = snapshot(self.root)
+        preview = self.run_cli(SCRIPT, 'dry-run')
+        self.assertEqual(snapshot(self.root), before)  # 预演零写入
+        asset = next(
+            a for a in self.s3_step(preview)['assets'] if a['path'] == L1_REL
+        )
+        self.assertEqual((asset['action'], asset['conflict']), ('replace', conflict))
+        self.assertIn(L1_REL, preview['planned_backups'])
+        planned_extracted = action_branches(preview['planned_actions'], 'overlay-extracted')
+        self.assertEqual(
+            planned_extracted, {OVERLAY_REL: origin} if with_user_line else {},
+        )
+
+        applied = self.run_cli(SCRIPT, 'apply')
+        applied_actions = self.s3_step(applied)['actions']
+        self.assertEqual(
+            action_paths(preview['planned_actions'], 'would-overwrite'),
+            action_paths(applied_actions, 'overwritten'),
+        )
+        self.assertIn(L1_REL, action_paths(applied_actions, 'overwritten'))
+        self.assertEqual(
+            action_branches(applied_actions, 'overlay-extracted'), planned_extracted,
+        )
+        # 预演计划与发布屏障备份同一批文件：planned_backups 是相对路径，backups[].file
+        # 是 resolve() 后项目根下的绝对路径，统一成相对项目根的路径集合后要求相等。
+        root = self.root.resolve()
+        backups = {
+            str(Path(entry['file']).relative_to(root)): Path(entry['backup'])
+            for entry in applied['backups']
+        }
+        self.assertEqual(set(backups), set(preview['planned_backups']))
+        for rel, archived in backups.items():
+            self.assertTrue(archived.is_file(), archived)
+            self.assertEqual(archived.read_bytes(), before[Path(rel)][1], archived)
+
+        main = (rules / L1_NAME).read_text(encoding='utf-8')
+        self.assertEqual(main, self.template)
+        self.assertNotIn('cadence-subagents-config', main)
+        text = overlay.read_text(encoding='utf-8')
+        self.assertTrue(text.startswith(MANUAL), text[:120])
+        if with_user_line:
+            inner = text.rsplit('<!-- cadence-overlay:extracted:start', 1)[1].split(
+                '<!-- cadence-overlay:extracted:end -->', 1,
+            )[0]
+            user_lines = [
+                line for line in inner.splitlines()[1:]
+                if line.strip() and line.strip() not in OVERLAY_SKELETON
+            ]
+            self.assertEqual(user_lines, [V2_USER_LINE])
+            for line in DISTRIBUTED_V2.splitlines():  # 框架行不得混入用户区
+                if line.strip():
+                    self.assertNotIn(line, inner)
+        else:
+            self.assertEqual(text, MANUAL)  # 纯框架正文：overlay 不写入
+        self.assert_rerun()
+
+    def test_pure_v2_without_baseline_upgrades_from_history(self):
+        self.assert_upgrade_grid(False, False, 'upgrade', 'historical-v2')
+
+    def test_pure_v2_with_manifest_baseline_upgrades_from_manifest(self):
+        self.assert_upgrade_grid(True, False, 'upgrade', 'manifest')
+
+    def test_v2_with_user_line_without_baseline_keeps_user_line_only(self):
+        self.assert_upgrade_grid(False, True, 'replace', 'historical-v2')
+
+    def test_v2_with_user_line_with_manifest_baseline_keeps_user_line_only(self):
+        self.assert_upgrade_grid(True, True, 'replace', 'manifest')
 
 
 if __name__ == '__main__':

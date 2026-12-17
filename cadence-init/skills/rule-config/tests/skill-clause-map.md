@@ -257,7 +257,7 @@
 | 635 | OS-N3 结构/类型不兼容→两模式统一先归档，成功后以模板内容原子替换；报告字段路径/实际类型（2026-08-19 权威化，原普通「保留不发布」分支废止） | 两模式 | precheck_openspec_structure / backup_file | fx-openspec-incompatible | it-s7-openspec-yaml-type-conflict-backed-up-replaced | 报告含字段路径与实际类型；归档存在；替换后原文件 sha256 变为目标模板 |
 | 636 | OS-N4 候选处理不取消既有备份要求；必要备份失败时终止、候选不发布、原文件不变 | 两模式 | backup_file | fx-readonly-parent | it-s7-openspec-backup-fail-modes | 非零退出；目标不变；无半成品候选残留 |
 | 637 | OS-N5 预检通过后保留已有 schema；未设置时写入 `spec-driven` | 两模式 | merge_yaml | fx-openspec-no-schema | ut-merge_yaml-schema-default | 已有 schema 保留；缺失时写入 `spec-driven` |
-| 638 | OS-N6 在 context 中精确迁移退役框架行，再按完整行追加去重 | 两模式 | merge_yaml | fx-openspec-existing | ut-merge_yaml-context-append / test_exact_field_scoped_migration | 相似措辞、空白差异和用户行顺序保留 |
+| 638 | OS-N6 在 context 中精确迁移退役框架行，再按完整行追加去重 | 两模式 | merge_yaml | fx-openspec-existing | ut-merge_yaml-context-append / test_exact_field_scoped_migration / test_openspec_context_retired_line_migrates_exactly | 相似措辞、空白差异和用户行顺序保留；退役旧整行精确移除、近似用户句保留、新行唯一 |
 | 639 | OS-N7 在所属 artifact 中精确迁移退役规则项，再去重追加模板 | 两模式 | merge_yaml | fx-openspec-existing | ut-merge_yaml-rules-append / test_exact_field_scoped_migration | 其他分组同文、用户扩展字段保留 |
 | 640 | OS-N8 禁止创建 `rules.apply`；已有 `rules.apply`：两模式统一先备份成功后在候选中移除并继续合并（2026-08-19 权威化，原普通「须确认/无响应保留」分支废止） | 两模式 | merge_yaml / backup_file | fx-openspec-apply-key | it-s7-openspec-apply-backed-up-removed / it-s7-openspec-normal-apply-removed | 两模式均备份后候选无 `rules.apply` 且合并继续；任何分支不虚构 apply artifact |
 | 641 | OS-N9 YAML 无法可靠解析不得静默重写：两模式统一先归档，成功后以模板内容原子替换；仍无法构建候选则终止 | 两模式 | merge_yaml / backup_file | fx-openspec-unparseable | it-s7-openspec-invalid-yaml-backed-up-replaced | 归档存在；报告解析冲突；替换/终止分支均不虚构成功 |
@@ -280,12 +280,12 @@
 
 | SKILL 行号区间 | 条款摘要 | 适用模式 | 脚本函数或 references 条目 | fixture | 测试 ID | 关键断言 |
 |----------------|----------|----------|----------------------------|---------|---------|----------|
-| 681 | L1-01 文件不存在→创建 v1（两模式同动作） | 两模式 | step_rules_files | fx-empty-project | it-s3-l1-create | 创建内容与框架 v1 规范源逐字一致 |
-| 682 | L1-02 完整内容与当前框架 v1 一致→跳过（两模式同动作） | 两模式 | classify_l1 / sha256_file | fx-l1-current | ut-classify_l1-current / it-s3-l1-idempotent | 判定 current；文件不变；报告跳过 |
-| 683 | L1-03 版本标记受支持且完整内容与对应旧版规范逐字一致→备份后升级（两模式同动作） | 两模式 | classify_l1 / backup_file | fx-l1-old-version | ut-classify_l1-old-version / it-s3-l1-upgrade（仅单测覆盖：仓库仅 v1 规范源，upgrade 分支无法集成复现，待补） | 判定 old-version；备份存在；内容升级为 v1 |
-| 684 | L1-04 仅旧版标记匹配但内容与旧版规范不同→归入"与任何已知框架版本不匹配"：两模式统一备份后以框架 v1 替换并报告（2026-08-19 权威化，原普通「无响应默认 keep」分支废止） | 两模式 | classify_l1 / backup_file | fx-l1-old-marker-drift | ut-classify_l1-old-marker-drift / it-s3-l1-drift-normal-replaced（旧版升级分支仅单测覆盖：仓库仅 v1 规范源，待补） | 判定 mismatch 而非 old-version；两模式均备份后替换为 v1 |
-| 685 | L1-05 当前 v1 标记存在但完整内容不同→同归入"不匹配"，两模式统一备份后以框架 v1 替换 | 两模式 | classify_l1 / backup_file | fx-l1-v1-marker-drift | ut-classify_l1-v1-marker-drift / it-s3-l1-drift-normal-replaced / it-l1-drift-replace | 判定 mismatch；不得仅凭标记当作 current 跳过；两模式均备份后替换为 v1 |
-| 686 | L1-06 文件无标记或与已知版本不匹配→两模式统一备份后以框架 v1 替换并报告（原普通「无响应默认 keep」分支废止） | 两模式 | classify_l1 / backup_file | fx-l1-unmarked | ut-classify_l1-unmarked / it-s3-l1-drift-normal-replaced / it-l1-unknown-replace | 判定 unmarked；两模式均备份后替换为 v1，不误当已知框架版本跳过 |
+| 681 | L1-01 文件不存在→创建 v3（两模式同动作） | 两模式 | step_rules_files | fx-empty-project | it-s3-l1-create | 创建内容与框架 v3 规范源逐字一致 |
+| 682 | L1-02 完整内容与当前框架 v3 一致→跳过（两模式同动作） | 两模式 | classify_l1 / sha256_file | fx-l1-current | ut-classify_l1-current / it-s3-l1-idempotent | 判定 current；文件不变；报告跳过 |
+| 683 | L1-03 版本标记受支持且完整内容与对应旧版规范逐字一致（受支持旧版 v1、v2）→备份后升级（两模式同动作） | 两模式 | classify_l1 / backup_file | fx-l1-old-version | ut-classify_l1-old-version / it-s3-l1-upgrade / test_workflow_overlay_history.py::DistributedV2UpgradeTests::test_pure_v2_without_baseline_upgrades_from_history（已分发 v2 正文的历史升级分支已覆盖） | 判定 old-version；备份存在；内容升级为 v3 |
+| 684 | L1-04 仅旧版标记匹配但内容与旧版规范不同→归入"与任何已知框架版本不匹配"：两模式统一备份后以框架 v3 替换并报告（2026-08-19 权威化，原普通「无响应默认 keep」分支废止） | 两模式 | classify_l1 / backup_file | fx-l1-old-marker-drift | ut-classify_l1-old-marker-drift / it-s3-l1-drift-normal-replaced（仅单测覆盖：同 L1-03 的 mismatch 分支尚未集成复现，待补） | 判定 mismatch 而非 old-version；两模式均备份后替换为 v3 |
+| 685 | L1-05 当前 v3 标记存在但完整内容不同→同归入"不匹配"，两模式统一备份后以框架 v3 替换 | 两模式 | classify_l1 / backup_file | fx-l1-v1-marker-drift | ut-classify_l1-v1-marker-drift / it-s3-l1-drift-normal-replaced / it-l1-drift-replace | 判定 mismatch；不得仅凭标记当作 current 跳过；两模式均备份后替换为 v3 |
+| 686 | L1-06 文件无标记或与已知版本不匹配→两模式统一备份后以框架 v3 替换并报告（原普通「无响应默认 keep」分支废止） | 两模式 | classify_l1 / backup_file | fx-l1-unmarked | ut-classify_l1-unmarked / it-s3-l1-drift-normal-replaced / it-l1-unknown-replace | 判定 unmarked；两模式均备份后替换为 v3，不误当已知框架版本跳过 |
 | 687 | L1-07 任何需要 L1 备份的分支备份失败→终止且不得替换原文件（两模式同动作） | 两模式 | backup_file | fx-readonly-parent | it-s3-l1-backup-failure-preserved | 原文件 sha256 不变；非零退出 |
 | 689 | L1-B1 复制归档到 `cadence/legacy/<时间戳[-N]>/.claude/rules/openspec-superpowers-workflow.md`；原位文件不动，同秒冲突后缀位于时间戳目录 | 两模式 | backup_file | fx-l1-old-version | ut-backup_file-legacy-copy / ut-backup_file-l1-naming / ut-backup_file-unique-suffix | 归档路径保留 `.claude/rules/` 相对结构；原 L1 文件仍在，覆盖仅由后续 `atomic_write` 完成 |
 | 689 | L1-B2 标记只用于候选版本定位；最终识别必须比较完整文件内容；不得仅凭标记识别版本；不得把无标记文件当已知框架版本覆盖 | 两模式 | classify_l1 / sha256_file | fx-l1-v1-marker-drift | ut-classify_l1-full-compare | 分类依据为完整内容比较而非标记 |

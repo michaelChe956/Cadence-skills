@@ -183,6 +183,156 @@ class TestPreCheckAssertions(unittest.TestCase):
         self.assertFalse(by_name["pre-check.projections"].ok)
         self.assertFalse(by_name["pre-check.performance"].ok)
 
+    # --- 中止回执语义：not-run / interrupted: / upgrade 条目 ---
+
+    @staticmethod
+    def _phase(name, result, **kw):
+        entry = {"phase": name, "result": result, "action": f"do_{name}",
+                 "duration_ms": 5, "created": 0, "updated": 0, "skipped": 0,
+                 "conflicts": 0, "error": None}
+        entry.update(kw)
+        return entry
+
+    @staticmethod
+    def _receipt(phases, overall="success"):
+        return {"overall": overall, "steps": [], "phases": phases}
+
+    def _base_phases(self):
+        """固定五项的成功回执基线（superpowers-git 携带 Git 四字段）。"""
+        phases = [self._phase(n, "skipped")
+                  for n in ("base-tools", "openspec", "superpowers-git",
+                            "superpowers-links", "verify")]
+        phases[2].update({"action": "fetch-pull-ff-only", "origin": "fixture-origin",
+                          "branch": "main", "before_revision": "abc", "after_revision": "abc"})
+        return phases
+
+    def _assert_phases(self, phases):
+        """跑一次断言器并返回 {name: Assertion}（断言器抛异常即判红）。"""
+        if not getattr(self, "_fixture_ready", False):
+            _installed_workspace(self.root)
+            self._fixture_ready = True
+        try:
+            results = asrt.assert_stage1(
+                "fresh", self.root, 0, dict(TEXTS),
+                {"pre_check_report": self._receipt(phases)},
+            )
+        except (TypeError, ValueError) as exc:
+            self.fail(f"断言器对非法回执抛异常：{exc!r}")
+        return {r.name: r for r in results}
+
+    def test_not_run_entries_are_not_flagged(self):
+        """ut-s1-not-run：not-run 条目（计数全 0、error 为 None、无 Git 字段）不判红。"""
+        phases = [
+            self._phase("base-tools", "skipped"),
+            self._phase("openspec", "skipped"),
+            self._phase("superpowers-git", "not-run", reason="upstream-failed:openspec"),
+            self._phase("superpowers-links", "not-run", reason="upstream-failed:openspec"),
+            self._phase("verify", "not-run", reason="upstream-failed:openspec"),
+        ]
+        by_name = self._assert_phases(phases)
+        self.assertTrue(by_name["pre-check.phases"].ok, by_name["pre-check.phases"].detail)
+
+    def test_upgrade_entry_is_validated(self):
+        """ut-s1-upgrade：upgrade 条目进入字段/结果/计数校验（Q5b：partial+正写入不判红）。"""
+        green_cases = {
+            "success": self._phase("upgrade", "success", updated=1),
+            "skipped": self._phase("upgrade", "skipped"),
+            "partial": self._phase("upgrade", "partial", updated=1),
+        }
+        for label, upgrade in green_cases.items():
+            with self.subTest(upgrade=label):
+                phases = self._base_phases() + [upgrade]
+                by_name = self._assert_phases(phases)
+                self.assertTrue(by_name["pre-check.phases"].ok,
+                                by_name["pre-check.phases"].detail)
+
+        # error 非空仍判红
+        phases = self._base_phases() + [self._phase("upgrade", "partial", updated=1,
+                                                    error="upgrade failed")]
+        by_name = self._assert_phases(phases)
+        self.assertFalse(by_name["pre-check.phases"].ok)
+        self.assertIn("upgrade failed", by_name["pre-check.phases"].detail)
+
+        # 缺字段判红（校验覆盖报告中的全部条目，而非固定五项）
+        missing = self._phase("upgrade", "success", updated=1)
+        missing.pop("conflicts")
+        by_name = self._assert_phases(self._base_phases() + [missing])
+        self.assertFalse(by_name["pre-check.phases"].ok)
+        self.assertIn("upgrade", by_name["pre-check.phases"].detail)
+
+        # 计数字段非整数判红（不得抛异常）
+        bad_count = self._phase("upgrade", "success", created="many")
+        by_name = self._assert_phases(self._base_phases() + [bad_count])
+        self.assertFalse(by_name["pre-check.phases"].ok)
+        self.assertIn("upgrade", by_name["pre-check.phases"].detail)
+
+    def test_not_run_receipt_keeps_entity_anchors_red(self):
+        """ut-s1-not-run-anchors：not-run 回执的投影/链接实体锚点仍判红，文案含 not-run。"""
+        phases = [
+            self._phase("base-tools", "skipped"),
+            self._phase("openspec", "not-run", reason="upstream-failed:base-tools"),
+            self._phase("superpowers-git", "not-run", reason="upstream-failed:base-tools"),
+            self._phase("superpowers-links", "not-run", reason="upstream-failed:base-tools"),
+            self._phase("verify", "not-run", reason="upstream-failed:base-tools"),
+        ]
+        by_name = self._assert_phases(phases)
+        self.assertFalse(by_name["pre-check.projections"].ok)
+        self.assertFalse(by_name["pre-check.links"].ok)
+        self.assertIn("阶段未执行(not-run)", by_name["pre-check.projections"].detail)
+        self.assertIn("阶段未执行(not-run)", by_name["pre-check.links"].detail)
+
+    def test_interrupted_entry_is_not_flagged_for_missing_git_fields(self):
+        """ut-s1-interrupted：interrupted: 条目不因缺 Git 四字段/零写入判红。"""
+        phases = [
+            self._phase("base-tools", "skipped"),
+            self._phase("openspec", "skipped"),
+            self._phase("superpowers-git", "failed", error="interrupted:INT"),
+            self._phase("superpowers-links", "skipped"),
+            self._phase("verify", "skipped"),
+        ]
+        by_name = self._assert_phases(phases)
+        detail = by_name["pre-check.phases"].detail
+        for missing in ("缺少 origin", "缺少 branch", "缺少 before_revision",
+                        "缺少 after_revision", "零写入但 result"):
+            self.assertNotIn(missing, detail)
+        # error 非空仍判红（interrupted: 前缀只豁免字段类检查）
+        self.assertFalse(by_name["pre-check.phases"].ok)
+        self.assertIn("interrupted:INT", detail)
+
+    def test_unknown_result_value_fails(self):
+        """ut-s1-unknown-result：未知 result 取值判红（失败关闭）。"""
+        phases = self._base_phases()
+        phases[0]["result"] = "weird"
+        by_name = self._assert_phases(phases)
+        detail = by_name["pre-check.phases"].detail
+        self.assertFalse(by_name["pre-check.phases"].ok)
+        self.assertIn("weird", detail)
+        self.assertIn("未知 result", detail)
+
+    def test_duplicate_phase_entries_are_all_validated(self):
+        """ut-s1-duplicate-phase：同名条目逐项校验，较早条目不得被较晚条目遮蔽。"""
+        # 较早的非法 upgrade 条目（result 未知）不得被较晚的同名合法条目遮蔽
+        phases = self._base_phases() + [
+            self._phase("upgrade", "weird"),
+            self._phase("upgrade", "success", updated=1),
+        ]
+        by_name = self._assert_phases(phases)
+        detail = by_name["pre-check.phases"].detail
+        self.assertFalse(by_name["pre-check.phases"].ok)
+        self.assertIn("weird", detail)
+        self.assertIn("未知 result", detail)
+
+        # 较早的 not-run 条目不得被较晚的同名条目遮蔽（锚点仍判红）
+        phases = self._base_phases() + [
+            self._phase("verify", "not-run", reason="upstream-failed:openspec"),
+            self._phase("verify", "skipped"),
+        ]
+        by_name = self._assert_phases(phases)
+        self.assertFalse(by_name["pre-check.projections"].ok)
+        self.assertIn("阶段未执行(not-run)", by_name["pre-check.projections"].detail)
+        self.assertFalse(by_name["pre-check.links"].ok)
+        self.assertIn("阶段未执行(not-run)", by_name["pre-check.links"].detail)
+
 
 class TestStage1VariantAssertions(unittest.TestCase):
     def setUp(self):

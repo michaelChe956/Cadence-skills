@@ -2,7 +2,7 @@
 
 | 条款 ID | 约束 | 测试/证据 | 状态 |
 |---|---|---|---|
-| PC-REPORT-01 | 五阶段顺序为 `base-tools,openspec,superpowers-git,superpowers-links,verify` | `TestPhaseReport.test_check_has_five_timed_phases_and_legacy_steps` | Task 1 Step 1 |
+| PC-REPORT-01 | 五阶段固定顺序为 `base-tools,openspec,superpowers-git,superpowers-links,verify`；`--upgrade` 时在 `base-tools` 与 `openspec` 之间插入条件阶段 `upgrade` | `TestPhaseReport.test_check_has_five_timed_phases_and_legacy_steps`、`TestUpgradePhaseContract.test_all_targets_current_gives_skipped_upgrade_checked` | Task 5 Step 3（中止语义） |
 | PC-REPORT-02 | phase 含非负整数 `duration_ms` 与计数项 | 同上 | Task 1 Step 1 |
 | PC-REPORT-03 | `steps[]` 保留五个旧字段，顶层保留 `hints` | 同上 | Task 1 Step 1 |
 | PC-REPORT-04 | stdout 只输出一份 JSON | `test_pre_check.py` 报告解析 | Task 1 Step 1 |
@@ -32,7 +32,11 @@
 | PC-VERIFY-01 | verify 只读复核 OpenSpec、Git 字段及四层 Superpowers 链接，错误同时落入 `VERIFY_ERROR`/phase.error | `TestFailureFastReturn.test_verify_error_is_reported` | Task 5 |
 | PC-FAIL-01 | no-interrupt phase 失败立即 emit failed，阻止下游写入；普通模式将失败 phase 记为 partial 并继续 | `test_base_tool_failure_does_not_write_downstream`, `test_normal_mode_records_partial_and_continues` | Task 5 |
 | PC-FAIL-02 | 未请求 Playwright 时不安装、不写入规则或 skill 目录 | `test_playwright_not_requested_writes_nothing` | Task 5 |
+| PC-FAIL-03 | 中止可审计：abort cause 三档（`upstream-failed:<phase>` / `signal:<SIG>` / `unexpected-exit:rc=<n>`）；信号中断时 in-flight 阶段以 `result=failed` + `error=interrupted:<SIG>` 的九字段条目收尾（不带 `reason` 与阶段专属字段）；模型侧呈现须提示可能存在部分写入 | `TestFinalizeAbort.test_upstream_failed_reason_uses_abort_phase`、`TestFinalizeAbort.test_signal_closes_inflight_phase_with_terminal_entry`、`TestFinalizeAbort.test_fallback_boundary_writes_not_run_with_unexpected_exit_reason`、`TestSkillContract.test_presents_interrupted_inflight_entry` | Task 5 Step 3（中止语义） |
+| PC-UPG-01 | 升级 phase 计数与 `steps[]` 逐工具项一致：`updated` + `skipped` + （`steps[]` 中 `action=upgrade-failed` 的条目数）= 实际尝试的目标数；失败摘要落在 phase `error`；未被调用的目标不得计入任何计数 | `TestUpgradePhaseContract.test_normal_mode_upgrade_success_counts_sum_to_five`、`TestUpgradePhaseContract.test_normal_mode_upgrade_failure_is_partial_and_continues`、`TestUpgradePhaseContract.test_first_upgrade_target_failure_aborts_without_fake_skips` | Task 5 Step 3（中止语义） |
 | PC-REPORT-05 | 独占 report 在 success/failure/timeout 路径捕获后由 trap 清理 | `helpers/report-cleanup.sh`；三路径生命周期测试 | Task 5 |
+| PC-REPORT-06 | 中止时计划内未执行阶段显式写入 `result=not-run` 条目（`action=not-run`、`duration_ms=0`、四项计数为 0、`error=null`、带 `reason`、不带阶段专属字段） | `TestFinalizeAbort.test_not_run_entry_field_contract`、`TestFailureFastReturn.test_base_tool_failure_does_not_write_downstream` | Task 5 Step 3（中止语义） |
+| PC-REPORT-07 | 条件阶段 `upgrade` 仅在 `--upgrade` 时出现且位于 `base-tools` 与 `openspec` 之间；`action` 为 `upgrade-tools`（有升级成功）或 `upgrade-checked`（无需升级），`updated`/`skipped` 分别为成功升级与无需升级的目标数 | `TestUpgradePhaseContract.test_all_targets_current_gives_skipped_upgrade_checked`、`TestUpgradePhaseContract.test_normal_mode_upgrade_success_counts_sum_to_five` | Task 5 Step 3（中止语义） |
 
 ## PC-SKILL 三步契约对账
 
@@ -40,7 +44,7 @@
 |---|---|---|---|
 | PC-SKILL-01 | 步骤 1：定位 skill 目录与绝对脚本路径，不复制脚本或切换到 skill 目录 | `TestSkillContract.test_has_three_step_contract`、SKILL.md 执行契约 | Task 6 |
 | PC-SKILL-02 | 步骤 2：在项目根一次调用 `run`/`check`，读取脚本 stdout JSON | `TestSkillContract.test_has_three_step_contract`、脚本 smoke | Task 6 |
-| PC-SKILL-03 | 步骤 3：读取 `overall`、`steps[]`、五项 `phases[]` 并按报告呈现；失败按模式停止 | `TestSkillContract.test_has_three_step_contract`、phase 测试 | Task 6 |
+| PC-SKILL-03 | 步骤 3：读取 `overall`、`steps[]`、五项 `phases[]`（`--upgrade` 时多一项 `upgrade`）并按报告呈现；`not-run` 呈现为「该阶段未执行」并给出 `reason`，不得呈现为已跳过或无变更；失败按模式停止 | `TestSkillContract.test_has_three_step_contract`、`TestSkillContract.test_presents_not_run_and_conditional_upgrade`、phase 测试 | Task 5 Step 3（中止语义） |
 | PC-SKILL-04 | `unsupported` 明确转人工处理，不回退模型自由编排 | `TestSkillContract.test_keeps_boundaries`、SKILL.md 失败处理 | Task 6 |
 | PC-SKILL-05 | Playwright 仅用户明确要求时 opt-in，未要求不安装、不写入 | `TestSkillContract.test_keeps_boundaries`、`test_playwright_not_requested_writes_nothing` | Task 6 |
 | PC-SKILL-06 | API Key 仅保留 `your_zhipu_api_key`/`your_minimax_api_key` 占位符，不收集真实密钥 | `TestSkillContract.test_keeps_boundaries`、SKILL.md 安全提醒 | Task 6 |
@@ -52,13 +56,13 @@
 
 ### 旧章节残留处置
 
-旧增量运行说明（旧 110-128 行）、dot 图（旧 86-101 行及 130-158 行）和快速参考表（旧 160-170 行）均删除；当前正文只保留三步契约与五 phase 报告边界。
+旧增量运行说明（旧 110-128 行）、dot 图（旧 86-101 行及 130-158 行）和快速参考表（旧 160-170 行）均删除；当前正文只保留三步契约与五个固定 phase + `--upgrade` 条件 phase 的报告边界。
 
 ### 边界与静态检查
 
 禁用旧命令、heredoc、流程图和现场编排提示；保留 `no-interrupt`、普通模式失败语义、Playwright opt-in、API Key 占位符和 `unsupported` 人工 fallback。
 
 
-当前实现已落地五项 `phases[]`，36 个 Python 测试全绿；Task 8 注册 10 条固定编号负向 fixture 矩阵。
+当前实现已落地五项 `phases[]`（`--upgrade` 时多一项条件阶段 `upgrade`），pre-check 目录 Python 测试全绿；Task 8 注册 10 条固定编号负向 fixture 矩阵。
 
 > 偏差裁决：brief 的失败快返模板将 #7 列入失败编号，但设计 §4.2/§7.1 与 T4 专属测试规定 no-interrupt 非软链冲突应备份→创建→验证并成功；因此矩阵失败快返编号按 (1,3,4,5)，#7 仍保留注册及专属测试。

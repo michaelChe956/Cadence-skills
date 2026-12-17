@@ -16,6 +16,11 @@ TARGET_HOME_LAYERS = (
     ".agents/skills", ".codex/skills", ".claude/skills", ".pi/agent/skills",
 )
 
+# pre-check 回执的 result 合法闭集（五值）；未知值判红＝失败关闭。
+PHASE_RESULT_VALUES = ("success", "partial", "failed", "skipped", "not-run")
+# 正写入允许的 result（与 not-run / skipped 互斥：二者必须零写入）。
+PHASE_WRITE_RESULTS = ("success", "partial", "failed")
+
 
 def _path_is_openspec_projection(rel: str) -> bool:
     rel = rel.replace("\\", "/")
@@ -246,6 +251,17 @@ def assert_stage1(variant: str, root: Path, verify_exit: Optional[int],
     expected_phases = ("base-tools", "openspec", "superpowers-git", "superpowers-links", "verify")
     missing_phases = ([p for p in expected_phases if p not in phases]
                       if has_structured_report else [])
+    # 原始条目列表：_phase_map 按 phase 名折叠同名条目（last-write-wins），
+    # 逐项校验与 not-run 检测必须基于原始列表，避免较早的同名条目被遮蔽。
+    phase_entries = ([p for p in report.get("phases") if isinstance(p, dict)]
+                     if isinstance(report, dict) and isinstance(report.get("phases"), list)
+                     else [])
+    # 中止回执判据：存在 result=not-run 条目（不得放宽为 overall != success）。
+    not_run_phase = next((p.get("phase") for p in phase_entries
+                          if p.get("result") == "not-run"
+                          and isinstance(p.get("phase"), str)), None)
+    not_run_detail = (f"阶段未执行(not-run)：{not_run_phase}，投影/链接锚点未建立"
+                      if not_run_phase is not None else None)
     # 先锁定 runner 提供的路径事实，再让投影和 links 消费相同路径。
     home_info = extra.get("pre_check_home")
     home_schema_ok, home_schema_detail = _precheck_home_schema(home_info)
@@ -254,6 +270,8 @@ def assert_stage1(variant: str, root: Path, verify_exit: Optional[int],
     # 因而只在有快照时把锚点作为硬断言，报告缺 phase 仍始终判红。
     if home_info is not None and not home_schema_ok:
         results.append(_bad("pre-check.projections", home_schema_detail))
+    elif not_run_detail is not None:
+        results.append(_bad("pre-check.projections", not_run_detail))
     elif missing_phases:
         results.append(_bad("pre-check.projections",
                             "报告缺少 phase：" + ", ".join(missing_phases)))
@@ -266,6 +284,8 @@ def assert_stage1(variant: str, root: Path, verify_exit: Optional[int],
     # 先锁定 runner 提供的路径事实，再让 links 消费相同路径。
     if home_info is not None and not home_schema_ok:
         results.append(_bad("pre-check.links", home_schema_detail))
+    elif not_run_detail is not None:
+        results.append(_bad("pre-check.links", not_run_detail))
     elif missing_phases:
         results.append(_bad("pre-check.links", "报告缺少 phase：" + ", ".join(missing_phases)))
     elif home_info is None:
@@ -276,21 +296,43 @@ def assert_stage1(variant: str, root: Path, verify_exit: Optional[int],
         results.append(_ok("pre-check.links") if links_ok else _bad("pre-check.links", links_detail))
 
     phase_errors = []
-    for name in expected_phases:
-        phase = phases.get(name)
-        if phase is None:
-            continue
+
+    def _exempt_field_checks(phase: dict) -> bool:
+        """not-run 条目与 error 以 interrupted: 开头的条目豁免字段类检查。"""
+        return (phase.get("result") == "not-run"
+                or str(phase.get("error") or "").startswith("interrupted:"))
+
+    # 字段/result/error/计数校验逐条覆盖报告中的全部条目（固定五项 + upgrade 等条件阶段）。
+    for phase in phase_entries:
+        name = phase.get("phase")
+        label = name if isinstance(name, str) else "<无名 phase 条目>"
+        if not isinstance(name, str):
+            phase_errors.append(f"{label} 缺少 phase 名")
+        result = phase.get("result")
         if phase.get("error") not in (None, ""):
-            phase_errors.append(f"{name}.error={phase.get('error')!r}")
+            phase_errors.append(f"{label}.error={phase.get('error')!r}")
         if not all(key in phase for key in ("result", "action", "created", "updated", "skipped", "conflicts")):
-            phase_errors.append(f"{name} 缺少 result/action/计数字段")
-        writes = int(phase.get("created", 0) or 0) + int(phase.get("updated", 0) or 0)
-        if writes and phase.get("result") != "success":
-            phase_errors.append(f"{name} 有写入但 result={phase.get('result')!r}（必须 success）")
-        if not writes and int(phase.get("conflicts", 0) or 0) == 0 and phase.get("result") not in ("skipped", "success"):
-            phase_errors.append(f"{name} 零写入但 result={phase.get('result')!r}（应 skipped）")
+            phase_errors.append(f"{label} 缺少 result/action/计数字段")
+        if result not in PHASE_RESULT_VALUES:
+            phase_errors.append(f"{label}.result={result!r}（未知 result 取值）")
+        counts = {}
+        for key in ("created", "updated", "skipped", "conflicts"):
+            raw = phase.get(key)
+            try:
+                counts[key] = int(raw or 0)
+            except (TypeError, ValueError):
+                phase_errors.append(f"{label}.{key}={raw!r}（计数字段非整数）")
+                counts[key] = 0
+        writes = counts["created"] + counts["updated"]
+        if writes and result not in PHASE_WRITE_RESULTS:
+            phase_errors.append(f"{label} 正写入但 result={result!r}（非法）")
+        elif (not writes and counts["conflicts"] == 0
+              and result in PHASE_RESULT_VALUES and result not in ("skipped", "success")
+              and not _exempt_field_checks(phase)):
+            phase_errors.append(f"{label} 零写入但 result={result!r}（应 skipped）")
+    # Git 四字段按名取唯一语义的 superpowers-git 条目（缺项检查仍只针对固定五项）。
     git = phases.get("superpowers-git")
-    if git is not None:
+    if git is not None and not _exempt_field_checks(git):
         for key in ("origin", "branch", "before_revision", "after_revision"):
             if not git.get(key):
                 phase_errors.append(f"superpowers-git 缺少 {key}")
