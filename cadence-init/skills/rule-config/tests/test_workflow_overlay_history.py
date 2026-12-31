@@ -4,8 +4,8 @@
   * 旧 CLI 连续升级把历史框架行（含人工确认门槛）误写入用户 overlay 自动区；
   * 无本地基线时用历史行全局并集剔除，误删用户追加章节正文。
 旧 CLI 从本仓 ``462e56cf`` 归档到临时位置运行；报告文件始终落在项目根之外。
-另锁 L1 v3 模板契约（双审结果契约由 Cadence 定义、执行方式归宿主），以及
-已分发 v2 正文（``workflow-v2-e9004587``）升 v3 的四格迁移结果。
+另锁 L1 v4 模板契约（双审结果契约由 Cadence 定义、执行方式归宿主），以及
+已分发 v2 正文（``workflow-v2-e9004587``）升 v4 的四格迁移结果。
 """
 
 import hashlib
@@ -40,7 +40,7 @@ OLD_L1 = '4. 用户审阅 OpenSpec 契约后，下一 Skill 必须是 `writing-p
 OLD_GATE = '用户审阅 OpenSpec 书面契约后，下一 Skill 必须是 `writing-plans`。'
 MANUAL = '# 合规覆盖\n\n财务项目需要财务负责人验收。\n'
 USER_APPENDIX = '\n## 九、用户补充\n\n- 用户当前明确指令与既有契约冲突时停止，先更新权威产物。\n'
-V3_MARKER = '<!-- cadence-framework-rule:openspec-superpowers-workflow:v3 -->'
+V4_MARKER = '<!-- cadence-framework-rule:openspec-superpowers-workflow:v4 -->'
 REQUIRED_PHRASES = (
     '待审',
     '两名审查者或两个独立会话',
@@ -118,17 +118,17 @@ class L1TemplateContractTests(unittest.TestCase):
     def read_template(self):
         return (SKILL / 'references/rules' / L1_NAME).read_text(encoding='utf-8')
 
-    def test_v3_template_and_projection(self):
+    def test_v4_template_and_projection(self):
         template = self.read_template()
         projection = (REPO / '.claude/rules' / L1_NAME).read_text(encoding='utf-8')
         self.assertEqual(template, projection)
-        self.assertIn(V3_MARKER, template)
+        self.assertIn(V4_MARKER, template)
         self.assertNotIn('openspec-superpowers-workflow:v2 -->', template)
         self.assertNotIn('cadence-subagents-config', template)
         for phrase in REQUIRED_PHRASES:
             self.assertIn(phrase, template)
 
-    def test_v3_template_names_no_external_dispatch_entity(self):
+    def test_v4_template_names_no_external_dispatch_entity(self):
         template = self.read_template()
         for term in FORBIDDEN_TERMS:
             self.assertNotIn(term, template)
@@ -230,9 +230,9 @@ class OverlayHistoryCliTests(CliProjectTestCase):
             '- 用户当前明确指令与既有契约冲突时停止，先更新权威产物。', overlay,
         )
         self.assertIn('## 用户新增', overlay)
-        # 当前项目所用旧模板已退役为 v3，且旧框架行未混入用户区。
+        # 当前项目所用旧模板已退役为 v4，且旧框架行未混入用户区。
         main = (rules / L1_NAME).read_text(encoding='utf-8')
-        self.assertIn('openspec-superpowers-workflow:v3 -->', main)
+        self.assertIn('openspec-superpowers-workflow:v4 -->', main)
         self.assertNotIn(OLD_L1, overlay)
         self.assert_rerun()
 
@@ -356,7 +356,7 @@ class HistoricalRecognitionTests(unittest.TestCase):
 
 
 class DistributedV2UpgradeTests(CliProjectTestCase):
-    """已分发 v2 正文升 v3 的四格回归钉：分类、基线来源、overlay 与预演/发布对账。"""
+    """已分发 v2 正文升 v4 的四格回归钉：分类、基线来源、overlay 与预演/发布对账。"""
 
     @classmethod
     def setUpClass(cls):

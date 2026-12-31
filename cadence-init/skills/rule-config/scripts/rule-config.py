@@ -87,8 +87,8 @@ STEP_ORDER = (
 # 与 references/rules/agent-routing-kernel.md 首尾标记逐字一致（由 Task 2 单测
 # 锁定 L0_SOURCE 全文）。当前版本和可迁移的旧版本集中管理，避免升级时
 # 漏检历史区块。
-L0_CURRENT_VERSION = "v6"
-L0_OLD_VERSIONS = ["v5", "v4", "v3", "v2", "v1", "v0"]
+L0_CURRENT_VERSION = "v7"
+L0_OLD_VERSIONS = ["v6", "v5", "v4", "v3", "v2", "v1", "v0"]
 L0_BEGIN = f"<!-- cadence-managed:openspec-superpowers-routing:{L0_CURRENT_VERSION}:start -->"
 L0_END = f"<!-- cadence-managed:openspec-superpowers-routing:{L0_CURRENT_VERSION}:end -->"
 
@@ -233,6 +233,7 @@ KNOWN_L1_VERSIONS = {
 
 # v0 没有可验证的真实历史源，仍以成对标记兼容升级。
 L0_OLD_SOURCES = {
+    "v6": _load_reference(Path("rules") / "l0-history" / "agent-routing-kernel-v6.md"),
     "v5": _load_reference(Path("rules") / "l0-history" / "agent-routing-kernel-v5.md"),
     "v4": _load_reference(Path("rules") / "l0-history" / "agent-routing-kernel-v4.md"),
     "v3": _load_reference(Path("rules") / "l0-history" / "agent-routing-kernel-v3.md"),
@@ -1489,6 +1490,7 @@ def classify_l1(path: Path, v1_source: str, known_versions: dict) -> str:
 
 # 仅匹配已发布的完整字段值。保留近似用户句、空白差异及其他 artifact 下的同文。
 _RETIRED_CONTEXT_LINES = {
+    "需要仓库操作时必须先通过客户端原生机制调用 using-superpowers 和当前阶段全部必调 Skill，再输出首个用户可见路由回执，随后才读取规则和使用仓库工具。",
     "brainstorming 的确认结果必须持久化到 OpenSpec；OpenSpec 书面契约获批后才能调用 writing-plans。",
     "已存在 OpenSpec change 的多步实施必须先有位于 cadence/plans/ 的已确认 Plan；Plan 只能展开契约，不能重新定义范围、架构或验收。",
     "交付和恢复以送审版为依据，核对最终版本的全部差异已按代理协议核验且阻断已关闭，沿用已记录的人工决定和有效结论。",

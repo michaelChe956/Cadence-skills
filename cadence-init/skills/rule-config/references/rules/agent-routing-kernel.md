@@ -1,12 +1,14 @@
-<!-- cadence-managed:openspec-superpowers-routing:v6:start -->
-Cadence L0 路由内核 v6
+<!-- cadence-managed:openspec-superpowers-routing:v7:start -->
+Cadence L0 路由内核 v7
 ## OpenSpec 与 Superpowers 任务路由
 
-Claude/Kimi 原生调用 Skill。Codex/pi/omp 从清单选择，用途并入首段回执并立即全文读取 SKILL.md（omp 经 `skill://`）。随后读规则、用仓库工具。
+**只求答案**（含问改法）：按需查代码、配置或知识库，直接答。免下列流程、`using-superpowers`、回执和产物，专项规则仍适用。
+
+**仅委托操作或正式交付**走工作流。Claude/Kimi 原生调用 Skill。Codex/pi/omp 从清单选择，用途并入首段回执并全文读取 SKILL.md（omp 经 `skill://`）。随后读规则、用仓库工具。
 
 | 阶段信号 | 必调 Skill（均先 `using-superpowers`） | 门禁 |
 |---|---|---|
-| 仓库任务开始/恢复 | — | 读 `openspec-superpowers-workflow.md`，沿用本任务确认和双审记录 |
+| 工作流开始/恢复 | — | 读 `openspec-superpowers-workflow.md`，沿用本任务确认和双审记录 |
 | 新功能/行为变化 | `brainstorming` | 完整 Design 写入 `cadence/designs/`，单独双审后默认等用户确认 |
 | Design 放行 | `writing-plans` | 联合编写 change 与 Plan，工作包和场景有编号即可展开 |
 | 读代码/摸底 | 配 `code-reading.md` | 摸底后重新路由 |
@@ -21,16 +23,16 @@ Claude/Kimi 原生调用 Skill。Codex/pi/omp 从清单选择，用途并入首�
 
 `knowledge-base-context` 前置门禁：仅当 `cadence/knowledge-base/manifest.yaml` 存在且 `schema_version` 为 `"4.0"` 时才可选择；否则跳过且不提示。
 
-产物路径覆盖（下表优先级高于任何 Skill 正文路径指示；OpenSpec 产物仍放 `openspec/` 目录）：
+产物路径覆盖（优先级高于任何 Skill 正文，OpenSpec 仍放 `openspec/` 目录）：
 
 | Skill 默认路径 | 本项目强制路径 |
 |---|---|
 | `docs/superpowers/specs/`（design/spec） | `cadence/designs/` |
 | `docs/superpowers/plans/`（plan） | `cadence/plans/` |
 
-产物写入后读取入口“产物自动提交（design/plan/code）”开关。以 CLAUDE.md 为准，两端不一致按 `关闭`。`关闭` 时只汇报路径，禁止 `git commit`。
+产物写后读“产物自动提交（design/plan/code）”，以 CLAUDE.md 为准；不一致按关闭。关闭只报路径，禁提交。
 
-审后交付或恢复时，核对送审版至交付版的差异核验记录。
+交付或恢复核对审后差异记录。
 
-阶段切换必须重新路由：新任务、只读转修改、Design 或联合包交接、apply、恢复、完工声明前。
-<!-- cadence-managed:openspec-superpowers-routing:v6:end -->
+新任务、问答转实施、阶段交接、apply、恢复或完工声明前重新路由。
+<!-- cadence-managed:openspec-superpowers-routing:v7:end -->
