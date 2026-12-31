@@ -10,12 +10,13 @@ from __future__ import annotations
 import difflib
 import re
 from dataclasses import dataclass, field
-from typing import Iterable, Optional
+from typing import Iterable, Iterator, Optional
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 _NUMBERING_RE = re.compile(r"^\d+[.、．](?!\d)\s*")
 _TRAILING_PAREN_RE = re.compile(r"[（(][^（）()]*[）)]\s*$")
-_FENCE_RE = re.compile(r"^\s*(```+|~~~+)")
+_FENCE_OPEN = re.compile(r"^ {0,3}(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)?(`{3,}|~{3,})")
+_FENCE_CLOSE = re.compile(r"^([ \t]*)(`{3,}|~{3,})[ \t]*$")
 
 
 @dataclass
@@ -45,21 +46,45 @@ def _heading(line: str) -> Optional[tuple[int, str]]:
     return len(match.group(1)), match.group(2)
 
 
+def fenced_line_ranges(lines: list[str], start: int = 0) -> Iterator[tuple[int, int | None]]:
+    """返回代码围栏首尾行号，未闭合时保留起点供预检报错。"""
+    opening = None
+    for i in range(start, len(lines)):
+        line = lines[i]
+        if opening is None:
+            match = _FENCE_OPEN.match(line)
+            if not match:
+                continue
+            marker = match[1]
+            # 反引号围栏的信息串不能再含反引号，例如行首的行内代码。
+            if marker[0] == '`' and '`' in line[match.end():]:
+                continue
+            # 列表的闭栏缩进相对于内容列，编号可超过一位。
+            prefix = line[:match.start(1)]
+            max_indent = 3 + (len(prefix.expandtabs(4)) if prefix.strip() else 0)
+            opening = i
+        else:
+            match = _FENCE_CLOSE.match(line)
+            if match and match[2].startswith(marker) and len(match[1].expandtabs(4)) <= max_indent:
+                yield opening, i
+                opening = None
+    if opening is not None:
+        yield opening, None
+
+
+def _heading_rows(lines: list[str]) -> Iterator[tuple[str, Optional[tuple[int, str]]]]:
+    """保留代码示例原文，只有围栏外的行可以开始新章节。"""
+    spans = fenced_line_ranges(lines)
+    opening, closing = next(spans, (len(lines), None))
+    for i, line in enumerate(lines):
+        if closing is not None and i > closing:
+            opening, closing = next(spans, (len(lines), None))
+        yield line, _heading(line) if i < opening else None
+
+
 def _first_heading_index(lines: list[str]) -> int:
     """返回首个非围栏标题行号；围栏内的 # 不算标题。"""
-    fence: tuple[str, int] | None = None
-    for idx, line in enumerate(lines):
-        match = _FENCE_RE.match(line)
-        if fence is None and match:
-            fence = (match.group(1)[0], len(match.group(1)))
-            continue
-        if fence is not None:
-            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= fence[1]:
-                fence = None
-            continue
-        if _heading(line) is not None:
-            return idx
-    return len(lines)
+    return next((i for i, (_, heading) in enumerate(_heading_rows(lines)) if heading), len(lines))
 
 
 def parse_sections(text: str) -> list[Section]:
@@ -70,15 +95,7 @@ def parse_sections(text: str) -> list[Section]:
     lines = text.splitlines()
     sections: list[Section] = []
     current: Section | None = None
-    fence: tuple[str, int] | None = None
-    for line in lines:
-        fence_match = _FENCE_RE.match(line)
-        if fence is None and fence_match:
-            fence = (fence_match.group(1)[0], len(fence_match.group(1)))
-        elif fence is not None and fence_match and fence_match.group(1)[0] == fence[0] and len(fence_match.group(1)) >= fence[1]:
-            fence = None
-
-        heading = None if fence is not None else _heading(line)
+    for line, heading in _heading_rows(lines):
         if heading is not None:
             level, title = heading
             current = Section(
@@ -104,15 +121,7 @@ def split_blocks(text: str, level: int = 3) -> list[Section]:
     lines = text.splitlines()
     blocks: list[Section] = []
     current: Section | None = None
-    fence: tuple[str, int] | None = None
-    for line in lines:
-        fence_match = _FENCE_RE.match(line)
-        if fence is None and fence_match:
-            fence = (fence_match.group(1)[0], len(fence_match.group(1)))
-        elif fence is not None and fence_match and fence_match.group(1)[0] == fence[0] and len(fence_match.group(1)) >= fence[1]:
-            fence = None
-
-        heading = None if fence is not None else _heading(line)
+    for line, heading in _heading_rows(lines):
         if heading is not None:
             hlevel, title = heading
             if hlevel <= level and current is not None:

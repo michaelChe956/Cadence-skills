@@ -38,7 +38,7 @@ from typing import Any, Iterator, NamedTuple, Optional
 _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
-from cadence_merge import normalize_title, split_blocks  # noqa: E402
+from cadence_merge import fenced_line_ranges, normalize_title, split_blocks  # noqa: E402
 import cadence_state  # noqa: E402
 
 try:
@@ -1430,6 +1430,7 @@ _KB_END = "<!-- cadence-knowledge-base:end -->"
 _KB_LINK = "详细规则见 `cadence/project-rules/knowledge-base-usage.md`。\n"
 # 用独立二级标题保护整个区块，避免章节归并或 L0 插入切开标记与正文。
 _KB_BOUNDARY = "## " + _KB_START
+_MANDATORY_HEADING = re.compile(r' {0,3}## 强制规则[ \t]*')
 
 # 仅认领已分发的完整旧版。不能把这些行放入内容丢失检查的全局白名单。
 _KB_OVERVIEW = f'''{_KB_START}
@@ -2115,7 +2116,7 @@ def compute_plan(root: Path, intents: Intents) -> dict:
             text = ""
         # 即使入口尚无路由，也不能把新章节写进未关闭的示例。
         if '```' in text or '~~~' in text:
-            for opening, closing in _fenced_line_ranges(text.splitlines(), 0):
+            for opening, closing in fenced_line_ranges(text.splitlines()):
                 if closing is None:
                     plan['failure'] = {
                         'step': STEP_ENTRY_FILES, 'file': entry_name,
@@ -3011,7 +3012,7 @@ def _managed_lines_from_entry(existing: str, entry_name: str = "CLAUDE.md") -> s
             line for line in lines[begin:end + 1] if line in known_l0
         )
     # ## 强制规则 内的规范 H3 条目
-    h2 = [i for i, line in _unfenced_lines(lines, 0) if line.strip() == "## 强制规则"]
+    h2 = [i for i, line in _unfenced_lines(lines, 0) if _MANDATORY_HEADING.fullmatch(line)]
     if h2:
         start = h2[0]
         end_idx = _fence_aware_section_end(lines, start)
@@ -3257,7 +3258,7 @@ def _insert_l0_block(text: str, l0_source: str) -> str:
         return text
     lines = text.splitlines()
     insert_idx = next((i for i, line in _unfenced_lines(lines, 0)
-                       if line.strip() in ("## 强制规则", _KB_BOUNDARY)), None)
+                       if line == _KB_BOUNDARY or _MANDATORY_HEADING.fullmatch(line)), None)
     if insert_idx is None:
         h1_idx = next(
             (idx for idx, line in enumerate(lines) if line.startswith("# ")), None
@@ -3483,7 +3484,7 @@ def _normalize_mandatory_rules_legacy(
         if trailing_newline and not rendered.endswith("\n"):
             rendered += "\n"
         return rendered
-    h2_idx = [i for i, line in _unfenced_lines(lines, 0) if line.strip() == "## 强制规则"]
+    h2_idx = [i for i, line in _unfenced_lines(lines, 0) if _MANDATORY_HEADING.fullmatch(line)]
     if not h2_idx:
         section_lines = render_mandatory_section(
             entry_name, project_type, existing_rule_files
@@ -3574,31 +3575,9 @@ def _normalize_mandatory_rules_legacy(
     return finish(result), warnings_out
 
 
-def _fenced_line_ranges(lines: list[str], start: int) -> Iterator[tuple[int, int | None]]:
-    """返回顶层代码围栏的首尾行号。未闭合时保留起始位置供预检报错。"""
-    opening = None
-    for i in range(start, len(lines)):
-        line = lines[i]
-        match = re.match(r'^ {0,3}(`{3,}|~{3,})', line)
-        if not match:
-            continue
-        marker = match[1]
-        rest = line[match.end():]
-        if opening is None:
-            # 反引号围栏的信息串不能再含反引号，例如行首的行内代码。
-            if marker[0] == '`' and '`' in rest:
-                continue
-            opening, fence = i, marker
-        elif marker.startswith(fence) and not rest.strip():
-            yield opening, i
-            opening = None
-    if opening is not None:
-        yield opening, None
-
-
 def _unfenced_lines(lines: list[str], start: int) -> Iterator[tuple[int, str]]:
     """遍历围栏外的行，保留原始行号。"""
-    for opening, closing in _fenced_line_ranges(lines, start):
+    for opening, closing in fenced_line_ranges(lines, start):
         for i in range(start, opening):
             yield i, lines[i]
         if closing is None:
@@ -3625,8 +3604,7 @@ def _legacy_agents_role_indices(lines: list[str]) -> Iterator[int]:
 def _fence_aware_section_end(lines: list[str], start: int) -> int:
     """返回从 start+1 起下一个 H1/H2 的行号；围栏内的 # 不算标题。"""
     for i, line in _unfenced_lines(lines, start + 1):
-        stripped = line.strip()
-        if stripped.startswith("## ") or stripped.startswith("# "):
+        if re.match(r'^ {0,3}#{1,2}[ \t]+', line):
             return i
     return len(lines)
 
@@ -3651,7 +3629,7 @@ def _normalize_mandatory_rules(
             rendered += "\n"
         return rendered
 
-    h2_idx = [i for i, line in _unfenced_lines(lines, 0) if line.strip() == "## 强制规则"]
+    h2_idx = [i for i, line in _unfenced_lines(lines, 0) if _MANDATORY_HEADING.fullmatch(line)]
     if not h2_idx:
         section_lines = render_mandatory_section(
             entry_name, project_type, existing_rule_files
@@ -3714,7 +3692,7 @@ def _normalize_mandatory_rules(
 
     section_lines = lines[start + 1:end]
     first_h3 = next(
-        (i for i, line in enumerate(section_lines) if line.startswith("### ")),
+        (i for i, line in _unfenced_lines(section_lines, 0) if line.startswith("### ")),
         len(section_lines),
     )
     user_preamble = [

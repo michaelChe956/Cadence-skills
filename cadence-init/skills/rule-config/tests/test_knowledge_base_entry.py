@@ -149,6 +149,37 @@ class KnowledgeBaseEntryTests(unittest.TestCase):
             self.assertEqual(self.cli('apply', *flags)['backups'], [])
             self.assertEqual([p.read_bytes() for p in self.entries], originals)
 
+    def test_indented_list_code_does_not_split_the_rules_section(self):
+        self.cli('apply')
+        example = '### 团队命令\n\n- 步骤\n\n    ```bash\n    # 安装依赖\n    make\n    ```'
+        for entry in self.entries:
+            entry.write_text(entry.read_text().replace('## 强制规则\n', '## 强制规则\n\n' + example + '\n', 1))
+        self.cli('apply')
+        expected = [entry.read_bytes() for entry in self.entries]
+        for entry in self.entries:
+            self.assertIn(example, entry.read_text())
+            self.assertEqual(entry.read_text().count('### 1. 语言规则'), 1)
+        for flags in ([], ['--no-interrupt']):
+            self.assertEqual(self.cli('apply', *flags)['backups'], [])
+            self.assertEqual([entry.read_bytes() for entry in self.entries], expected)
+
+    def test_fences_opened_by_list_markers_keep_their_examples_and_following_rules(self):
+        for prefix in ('- ', '1. ', '10. ', '100) '):
+            with self.subTest(prefix=prefix):
+                indent = ' ' * len(prefix)
+                example = f'{prefix}```bash\n{indent}# 示例\n{indent}make\n{indent}```'
+                self.seed(example, OLD + '\n\n## 强制规则\n\n### 团队命令\n\n' + example
+                          + '\n\n### 代码规范补充\n\n必须执行构建。')
+                self.cli('dry-run')
+                self.cli('apply')
+                for entry in self.entries:
+                    text = entry.read_text()
+                    self.assertIn(example, text)
+                    self.assertEqual(text.count('### 1. 语言规则'), 1)
+                self.assertIn('### 代码规范补充\n\n必须执行构建。', self.entries[1].read_text())
+                self.assertEqual(self.cli('apply', '--no-interrupt')['backups'], [])
+                self.assertEqual(self.cli('verify')['overall'], 'healthy')
+
     def test_unclosed_fence_stops_before_appending_invisible_rules(self):
         for intro in ('```bash\nmake\n```bash', '   ~~~~\n内容\n~~~'):
             with self.subTest(intro=intro):
