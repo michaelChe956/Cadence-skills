@@ -18,7 +18,7 @@
 ## 机制（以工作流声明为准，本表是语义摘要）
 
 - `ci.yml`（ShellCheck / 隔离集成测试 / 13×3 链接矩阵 / rule-config pytest）：push 与 pull_request 均带 paths 过滤，触发集合 = `install.sh`、`tests/**`、`cadence-init/**`、`.github/workflows/ci.yml`。
-- `eval.yml`（Tier-0 单测 / Tier-1 五端 Docker 夜测）：既有 paths 过滤（`eval/**`、四个初始化 Skill 目录、工作流自身），本规则不改变它。
+- `eval.yml` 保留 `eval/**`、四个初始化 Skill 目录和工作流自身的路径过滤。PR、主分支推送和手动运行均只执行 Tier-0 单测、模拟冒烟和离线回放，不启动五端 Docker 夜测。
 
 ## 提交约定
 

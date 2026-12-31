@@ -76,11 +76,3 @@
 
 `ci.yml` 已包含 `macos-latest` job（bash 3.2 + BSD 工具链）跑隔离安装测试与
 dry-run —— 三端门禁不再只停留在文档要求，CI 里每次提交都会实际执行。
-
-## 存量过渡（本规则生效前的已知违例）
-
-规则只约束新写与修改的内容；以下存量违例在触碰对应文件时必须收敛为三端写法：
-
-- `.github/workflows/eval.yml`：`declare -A`（L87）
-
-以上命令当前跑在 GitHub Linux runner 上侥幸可用，一旦复用进 macOS job 或本地文档即失效。

@@ -1,5 +1,7 @@
 # eval 体系 self-hosted runner 注册与告警（rule-eval-p0 / tasks 4.5）
 
+> 历史说明。五端 Docker 夜测已停用，Eval CI 的所有入口都只运行 Tier-0。无需按下文注册 runner 或配置凭证。
+
 ## 一次性注册（维护者操作）
 
 1. GitHub 仓库 Settings → Actions → Runners → New self-hosted runner，按平台
