@@ -138,6 +138,39 @@ class KnowledgeBaseEntryTests(unittest.TestCase):
         self.assertEqual(self.cli('verify')['overall'], 'healthy')
         self.assertEqual(self.cli('apply')['backups'], [])
 
+    def test_inline_code_and_indented_examples_keep_existing_rules_stable(self):
+        self.cli('apply')
+        examples = ['```make test``` 运行测试。', '示例：\n\n    ```\n    literal']
+        for path, example in zip(self.entries, examples):
+            heading, rest = path.read_text().split('\n', 1)
+            path.write_text(f'{heading}\n\n{example}\n{rest}')
+        originals = [p.read_bytes() for p in self.entries]
+        for flags in ([], ['--no-interrupt']):
+            self.assertEqual(self.cli('apply', *flags)['backups'], [])
+            self.assertEqual([p.read_bytes() for p in self.entries], originals)
+
+    def test_unclosed_fence_stops_before_appending_invisible_rules(self):
+        for intro in ('```bash\nmake\n```bash', '   ~~~~\n内容\n~~~'):
+            with self.subTest(intro=intro):
+                self.seed(GUIDE, intro + '\n\n' + KERNEL + '\n\n## 强制规则')
+                before = {p: p.read_bytes() for p in self.entries}
+                for action in ('dry-run', 'apply'):
+                    failure = self.cli(action, expected=1)['failure']
+                    self.assertIn('AGENTS.md:3', failure['reason'])
+                self.assertEqual({p: p.read_bytes() for p in self.root.iterdir()}, before)
+                self.assertEqual(self.cli('verify', expected=1)['overall'], 'drift')
+
+    def test_prose_mentioning_markers_is_not_a_managed_block(self):
+        note = f'请勿修改 `{BEGIN}` 到 `{END}` 之间的内容。'
+        self.seed(note, note + '\n\n' + OLD)
+        self.cli('apply')
+        for path in self.entries:
+            self.assertIn(note, path.read_text())
+        self.assertNotIn(NEW, self.entries[0].read_text())
+        self.assertIn(NEW, self.entries[1].read_text())
+        self.assertEqual(self.cli('verify')['overall'], 'healthy')
+        self.assertEqual(self.cli('apply')['backups'], [])
+
     def test_missing_optional_template_does_not_create_dangling_reference(self):
         bundle = self.root.parent / 'standalone'
         shutil.copytree(SKILL, bundle, ignore=shutil.ignore_patterns('tests', '__pycache__'))

@@ -1467,15 +1467,18 @@ def _knowledge_base_entry(text: str, source: str, name: str) -> _KBEntry | None:
     """识别唯一、围栏外的知识库区块，只允许一个可验证的嵌套路由。"""
     if "<!-- cadence-knowledge-base:" not in text:
         return None
+    # 正文中的行内引用不是受管边界。独占一行的残缺或围栏内标记仍需拒绝。
+    markers = list(re.finditer(r'^[ \t]*<!-- cadence-knowledge-base:.*$', text, re.MULTILINE))
+    if not markers:
+        return None
+    first = markers[0].start()
+    line = text.count('\n', 0, first) + 1
     lines = text.splitlines()
-    markers = [line for _, line in _unfenced_lines(lines, 0) if line in (_KB_START, _KB_END)]
-    first = text.index("<!-- cadence-knowledge-base:")
-    line = text.count("\n", 0, first) + 1
-    if (text.count("<!-- cadence-knowledge-base:") != 2
-            or markers != [_KB_START, _KB_END]):
+    visible = [value for _, value in _unfenced_lines(lines, 0) if value in (_KB_START, _KB_END)]
+    if len(markers) != 2 or visible != [_KB_START, _KB_END]:
         raise PublishError(f"{name}:{line} 知识库标记缺损、重复、顺序错误或位于围栏内")
 
-    end = text.index(_KB_END) + len(_KB_END)
+    end = markers[1].end()
     block = text[first:end]
     before, after = text[:first], text[end:]
     # 其他受管区不得跨越知识库边界，特别是后续会整体替换的 Codex 投影。
@@ -2110,6 +2113,16 @@ def compute_plan(root: Path, intents: Intents) -> dict:
             text = entry_path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             text = ""
+        # 即使入口尚无路由，也不能把新章节写进未关闭的示例。
+        if '```' in text or '~~~' in text:
+            for opening, closing in _fenced_line_ranges(text.splitlines(), 0):
+                if closing is None:
+                    plan['failure'] = {
+                        'step': STEP_ENTRY_FILES, 'file': entry_name,
+                        'reason': f'{entry_name}:{opening + 1} Markdown 代码围栏未闭合',
+                        'recovery': '请补齐代码围栏的结束标记后重新预演',
+                    }
+                    return plan
         state = l0_block(text, kernel_source) if kernel_source else "insert"
         composed = text
         if kernel_source and (state == "skip" or "<!-- cadence-knowledge-base:" in text):
@@ -3038,10 +3051,11 @@ def _assert_no_user_loss(existing: str, candidate: str, entry_name: str) -> None
         return
     if "<!-- cadence-knowledge-base:" in existing:
         kb = _knowledge_base_entry(existing, _load_kernel_source(), entry_name)
-        # 只豁免完整命中的原区块，外部的同名行仍需独立检查。
-        if kb.block not in candidate:
-            raise PublishError(f"{entry_name}:{kb.line} 知识库入口未完整保留")
-        existing = kb.restore(kb.outside)
+        if kb:
+            # 只豁免完整命中的原区块，外部的同名行仍需独立检查。
+            if kb.block not in candidate:
+                raise PublishError(f"{entry_name}:{kb.line} 知识库入口未完整保留")
+            existing = kb.restore(kb.outside)
     before = existing.splitlines()
     after = set(candidate.splitlines())
     removed = [line for line in before if line.strip() and line not in after]
@@ -3560,21 +3574,38 @@ def _normalize_mandatory_rules_legacy(
     return finish(result), warnings_out
 
 
-def _unfenced_lines(lines: list[str], start: int) -> Iterator[tuple[int, str]]:
-    """遍历围栏外的行，保留原始行号。"""
-    fence: tuple[str, int] | None = None
+def _fenced_line_ranges(lines: list[str], start: int) -> Iterator[tuple[int, int | None]]:
+    """返回顶层代码围栏的首尾行号。未闭合时保留起始位置供预检报错。"""
+    opening = None
     for i in range(start, len(lines)):
         line = lines[i]
-        match = re.match(r"^\s*(```+|~~~+)", line)
-        if fence is None and match:
-            fence = (match.group(1)[0], len(match.group(1)))
+        match = re.match(r'^ {0,3}(`{3,}|~{3,})', line)
+        if not match:
             continue
-        if fence is not None:
-            if (match and match.group(1)[0] == fence[0] and len(match.group(1)) >= fence[1]
-                    and not line[match.end():].strip()):
-                fence = None
-            continue
-        yield i, line
+        marker = match[1]
+        rest = line[match.end():]
+        if opening is None:
+            # 反引号围栏的信息串不能再含反引号，例如行首的行内代码。
+            if marker[0] == '`' and '`' in rest:
+                continue
+            opening, fence = i, marker
+        elif marker.startswith(fence) and not rest.strip():
+            yield opening, i
+            opening = None
+    if opening is not None:
+        yield opening, None
+
+
+def _unfenced_lines(lines: list[str], start: int) -> Iterator[tuple[int, str]]:
+    """遍历围栏外的行，保留原始行号。"""
+    for opening, closing in _fenced_line_ranges(lines, start):
+        for i in range(start, opening):
+            yield i, lines[i]
+        if closing is None:
+            return
+        start = closing + 1
+    for i in range(start, len(lines)):
+        yield i, lines[i]
 
 
 def _legacy_agents_role_indices(lines: list[str]) -> Iterator[int]:
