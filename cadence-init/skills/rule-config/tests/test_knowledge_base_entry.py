@@ -149,6 +149,17 @@ class KnowledgeBaseEntryTests(unittest.TestCase):
             self.assertEqual(self.cli('apply', *flags)['backups'], [])
             self.assertEqual([p.read_bytes() for p in self.entries], originals)
 
+    def test_full_width_space_after_heading_does_not_duplicate_rules(self):
+        self.cli('apply')
+        for path in self.entries:
+            text = path.read_text().replace('## 强制规则\n', '## 强制规则\u3000\n', 1)
+            path.write_text(text)
+        self.cli('apply')
+        for path in self.entries:
+            self.assertEqual(path.read_text().count('## 强制规则'), 1)
+            self.assertEqual(path.read_text().count('### 1. 语言规则'), 1)
+        self.assertEqual(self.cli('apply')['backups'], [])
+
     def test_indented_list_code_does_not_split_the_rules_section(self):
         self.cli('apply')
         example = '### 团队命令\n\n- 步骤\n\n    ```bash\n    # 安装依赖\n    make\n    ```'

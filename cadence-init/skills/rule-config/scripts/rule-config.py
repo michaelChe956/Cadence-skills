@@ -1430,7 +1430,7 @@ _KB_END = "<!-- cadence-knowledge-base:end -->"
 _KB_LINK = "详细规则见 `cadence/project-rules/knowledge-base-usage.md`。\n"
 # 用独立二级标题保护整个区块，避免章节归并或 L0 插入切开标记与正文。
 _KB_BOUNDARY = "## " + _KB_START
-_MANDATORY_HEADING = re.compile(r' {0,3}## 强制规则[ \t]*')
+_MANDATORY_HEADING = re.compile(r' {0,3}## 强制规则\s*')
 
 # 仅认领已分发的完整旧版。不能把这些行放入内容丢失检查的全局白名单。
 _KB_OVERVIEW = f'''{_KB_START}
