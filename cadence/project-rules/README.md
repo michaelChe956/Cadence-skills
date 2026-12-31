@@ -75,8 +75,7 @@
 测试规范，包括测试覆盖率要求、测试类型要求、测试命名规范等。
 
 ### knowledge-base-gating.md
-`knowledge-base-context` Skill 的选择前置门禁：Manifest 缺失或 Schema 非 4.0 时
-不得选择该 Skill；并说明 Skill 异常处理的正确解读。
+按当前步骤的工作对象判断知识库是否适用。纯工具维护直接执行，混合任务分步判断，纯问答按需查资料，用户指定的操作对象照常处理。仅当需求澄清、Design、Plan、Coding、Testing、Review 或 Debug 确需本项目业务或实现事实时，才在声明或选择 `knowledge-base-context` 前核验 `cadence/knowledge-base/manifest.yaml` 的 Schema 4.0。缺失或不符时静默跳过。专项规则同时说明显式手动调用和选中后的异常处理。
 
 ### real-machine-gating.md
 真机实测门禁：判断改动需要真机实测还是 CI 通过即可。凡改动 `install.sh` 的删除/

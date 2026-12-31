@@ -22,7 +22,9 @@ description: "配置 Claude Code 与 Codex 规则：创建 rules 规则文件、
 - 状态：`cadence/framework-state/` 本地保存基线（manifest + base + pending），不提交 VCS。
 - 冲突：用户内容优先；被用户挡住的框架新版写入报告 `pending[]`；无基线时报告 `BASE_MISSING`。
 - loss guard：入口写入前检查被删除行是否属于已知框架文本/受管区/退役清单；无法归属即失败关闭，不静默删除。
-- L0（2026-12-31）：当前 v7，受支持旧版 v0~v6；v1~v6 仅在完整受管区块与 `references/rules/l0-history/agent-routing-kernel-<版本>.md` 逐字一致时判定可升级，v0 成对标记按无规范源例外升级；旧/当前区块内无法归属为用户行的 L0 文本迁到区块外保留，报 `L0_USER_LINES_RELOCATED`；旧版本区块不再直接 fail。
+- L0 当前为 v7，支持 v0 至 v6。v1 至 v6 的完整规范区块按 `references/rules/l0-history/` 识别。独立的 v0 成对标记可按历史例外升级。路由内用户行移到区块外保留，报 `L0_USER_LINES_RELOCATED`。
+- 运行本技能属于工具维护，无需为取得应用上下文探测 Manifest、加载知识库技能或读取业务资料。脚本只在已有知识库入口时比对标准区块，备份后迁移旧版。自定义正文保留并报 `KB_CUSTOM_KEPT`，项目详细规则文件不变。没有知识库入口时不新增。
+- 仅可将唯一且与当前或历史规范源一致的内嵌 L0 移出知识库区块。嵌套 v0、修改过的嵌套路由或不明确的标记会使预检失败。根据文件名和行号修正后重新预演。`verify` 将旧标准入口和嵌套路由报告为漂移。
 - 入口冲突：规范条目内的用户行放入固定“用户覆盖（优先级高于上方框架条目）”块，并写 `pending`/`UNIT_CONFLICT_USER_WINS`；重复规范 H3 整块保留并报 `USER_HEADING_NUMBER_COLLISION`。
 - L1（2026-12-31）：当前 v4，受支持旧版 v1～v3（历史完整正文在 `references/rules/l1-history/`，含 v1 长文、简版与带 frontmatter 版、v2 两份正文及 v3 原文）；优先使用 manifest 基线，无基线时按实装版本及正文位置识别框架内容。连续升级时按旧 CLI 的可重放自动抽取批次清理已退役的门槛，无法溯源的内容保留，用户改写进入 overlay；`openspec-superpowers-workflow.md` 与其他 `.claude/rules` 文件一样走 overlay，不再直接覆盖。
 - OpenSpec（2026-11-25）：可解析配置先按所属字段精确移除已退役的框架条款（context 按完整行，proposal/design/specs/tasks 按该字段的完整规则项），再执行既有去重追加合并；用户 context、额外规则、扩展字段、独立覆盖规则与产物自动提交开关按现行策略保留。

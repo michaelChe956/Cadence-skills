@@ -1425,6 +1425,110 @@ def _analyze_l0_markers(text: str) -> tuple[list[tuple[dict, dict]], list[dict]]
     return pairs, orphans
 
 
+_KB_START = "<!-- cadence-knowledge-base:start -->"
+_KB_END = "<!-- cadence-knowledge-base:end -->"
+_KB_LINK = "详细规则见 `cadence/project-rules/knowledge-base-usage.md`。\n"
+# 用独立二级标题保护整个区块，避免章节归并或 L0 插入切开标记与正文。
+_KB_BOUNDARY = "## " + _KB_START
+
+# 仅认领已分发的完整旧版。不能把这些行放入内容丢失检查的全局白名单。
+_KB_OVERVIEW = f'''{_KB_START}
+## 项目 KnowledgeBase
+
+需求澄清、Design、Plan、Coding、Testing、Review 或 Debug 前，先使用 `knowledge-base-context` 获取最小任务上下文。
+修改代码前读取 `cadence/knowledge-base/README.md`，并按任务范围读取相关文档。
+表相关任务读取字段级表文档和当前结构证据；配置相关任务读取服务配置文档和当前快照证据。
+变更完成后，由用户显式指定唯一变更标识，在 `cadence/knowledge-base/user-input/updates/CHANGE-变更标识/` 准备五份不可合并或省略的固定文件，再使用 `knowledge-base-update` 执行 Update。
+{_KB_END}'''
+_KB_LINKED = _KB_OVERVIEW.replace(_KB_END, _KB_LINK + _KB_END)
+_KB_GUIDE = _KB_LINKED.replace('，并按任务范围读取相关文档', '').replace('，再使用', '，并使用')
+
+
+class _KBEntry(NamedTuple):
+    outside: str
+    block: str
+    migrated: bool
+    moved: bool
+    custom: bool
+    line: int
+
+    def restore(self, text: str) -> str:
+        if text.count(_KB_BOUNDARY) != 1:
+            raise PublishError(f"第 {self.line} 行的知识库区块边界丢失或重复")
+        return text.replace(_KB_BOUNDARY, self.block, 1)
+
+    def warning(self, name: str) -> dict:
+        return {"code": "KB_CUSTOM_KEPT", "file": name,
+                "message": "已保留自定义知识库入口，请核对上下文触发范围",
+                "detail": {"line": self.line}}
+
+
+def _knowledge_base_entry(text: str, source: str, name: str) -> _KBEntry | None:
+    """识别唯一、围栏外的知识库区块，只允许一个可验证的嵌套路由。"""
+    if "<!-- cadence-knowledge-base:" not in text:
+        return None
+    lines = text.splitlines()
+    markers = [line for _, line in _unfenced_lines(lines, 0) if line in (_KB_START, _KB_END)]
+    first = text.index("<!-- cadence-knowledge-base:")
+    line = text.count("\n", 0, first) + 1
+    if (text.count("<!-- cadence-knowledge-base:") != 2
+            or markers != [_KB_START, _KB_END]):
+        raise PublishError(f"{name}:{line} 知识库标记缺损、重复、顺序错误或位于围栏内")
+
+    end = text.index(_KB_END) + len(_KB_END)
+    block = text[first:end]
+    before, after = text[:first], text[end:]
+    # 其他受管区不得跨越知识库边界，特别是后续会整体替换的 Codex 投影。
+    managed = re.compile(r'<!-- (cadence-managed:[^\n<>]+):(start|end) -->')
+    active = set()
+    for match in managed.finditer(before):
+        if match[2] == 'start':
+            active.add(match[1])
+        else:
+            active.discard(match[1])
+    if active:
+        raise PublishError(f"{name}:{line} 知识库区块与其他受管区重叠")
+
+    moved = '<!-- cadence-managed:' in block
+    if moved:
+        pairs, orphans = _analyze_l0_markers(text)
+        if len(pairs) != 1 or orphans:
+            raise PublishError(f"{name}:{line} 知识库区块内的受管标记无法唯一归属")
+        begin, finish = pairs[0]
+        version = begin['version']
+        expected = source if version == L0_CURRENT_VERSION else L0_OLD_SOURCES.get(version)
+        start, stop = begin['start'], finish['end']
+        route = text[start:stop]
+        if (not first < start < stop < end or not expected or route != expected.rstrip('\n')
+                or text[start - 1] != '\n' or text[stop] != '\n'
+                or block.count('<!-- cadence-managed:') != 2):
+            raise PublishError(f"{name}:{line} 嵌套路由非完整规范源，拒绝自动移动")
+        visible = {i for i, _ in _unfenced_lines(lines, 0)}
+        if text.count('\n', 0, start) not in visible:
+            raise PublishError(f"{name}:{line} 知识库区块内的路由位于围栏中")
+        # 仅取走路由和它自带的一个段落分隔，不压缩自定义正文的空行。
+        block = text[first:start] + text[stop + (2 if text.startswith('\n\n', stop) else 1):end]
+
+    current = _load_reference('knowledge-base-entry.md').rstrip('\n')
+    if not current.startswith(_KB_START + '\n') or not current.endswith('\n' + _KB_END):
+        raise PublishError(f"{name}:{line} 知识库入口模板缺失或损坏")
+    if _KB_LINK not in block:
+        current = current.replace(_KB_LINK, '')
+    migrated = block in (_KB_OVERVIEW, _KB_LINKED, _KB_GUIDE)
+    if migrated:
+        block = current
+    return _KBEntry(before + _KB_BOUNDARY + after, block, migrated, moved, block != current, line)
+
+
+def _entry_rule_files(root: Path, plan: dict) -> set[str]:
+    """S4 在 S3 后执行，只计入实际已存在或本轮会创建的规则。"""
+    files = {p.name for p in (root / '.claude/rules').glob('*.md')}
+    rules = plan['steps'].get(STEP_RULES_FILES, {})
+    files.update(Path(asset['path']).name for asset in rules.get('assets', [])
+                 if asset.get('action') == 'create')
+    return files
+
+
 def l0_block(text: str, source: str) -> str:
     """判定 L0 受管区块状态（L0-P6~P10）。
 
@@ -1989,6 +2093,7 @@ def compute_plan(root: Path, intents: Intents) -> dict:
     s4 = _step_skeleton(STEP_ENTRY_FILES)
     t_s4 = time.monotonic()  # codex 终审 I4：S1-S7 真实计时（起点）
     kernel_source = _load_kernel_source()
+    existing_rule_files = _entry_rule_files(root, plan)
     for entry_name in ("CLAUDE.md", "AGENTS.md"):
         entry_path = root / entry_name
         if not entry_path.exists():
@@ -1997,9 +2102,7 @@ def compute_plan(root: Path, intents: Intents) -> dict:
                 "action": "create",
                 "conflict": None,
                 "backup_needed": False,
-                "existing_rule_files": sorted(
-                    p.name for p in rules_dir.glob("*.md")
-                ),
+                "existing_rule_files": sorted(existing_rule_files),
             })
             continue
         # 文件存在 → 检测 L0 区块状态（骨架：存在即视为可能漂移 → conflict）
@@ -2008,18 +2111,22 @@ def compute_plan(root: Path, intents: Intents) -> dict:
         except (OSError, UnicodeDecodeError):
             text = ""
         state = l0_block(text, kernel_source) if kernel_source else "insert"
-        if state == "skip":
-            existing_rule_files = {
-                p.name for p in rules_dir.glob("*.md")
-            }
-            composed = text
-            if kernel_source:
+        composed = text
+        if kernel_source and (state == "skip" or "<!-- cadence-knowledge-base:" in text):
+            try:
                 composed, _warnings = _compose_entry(
-                    text, kernel_source, state="skip",
+                    text, kernel_source, state=state,
                     project_type=final_project_type,
                     entry_name=entry_name,
                     existing_rule_files=existing_rule_files,
                 )
+                if "<!-- cadence-knowledge-base:" in text:
+                    _assert_no_user_loss(text, composed, entry_name)
+            except PublishError as exc:
+                plan["failure"] = {"step": STEP_ENTRY_FILES, "file": entry_name, "reason": str(exc),
+                                   "recovery": "核对报告位置的受管标记与原文，修正后重新预演"}
+                return plan
+        if state == "skip":
             changed = composed != text
             s4["assets"].append({
                 "path": entry_name,
@@ -2891,7 +2998,7 @@ def _managed_lines_from_entry(existing: str, entry_name: str = "CLAUDE.md") -> s
             line for line in lines[begin:end + 1] if line in known_l0
         )
     # ## 强制规则 内的规范 H3 条目
-    h2 = [i for i, line in enumerate(lines) if line.strip() == "## 强制规则"]
+    h2 = [i for i, line in _unfenced_lines(lines, 0) if line.strip() == "## 强制规则"]
     if h2:
         start = h2[0]
         end_idx = _fence_aware_section_end(lines, start)
@@ -2929,6 +3036,12 @@ def _assert_no_user_loss(existing: str, candidate: str, entry_name: str) -> None
     """任何被删除的非空行必须属于已知框架文本或受管区，否则失败关闭。"""
     if not existing or existing == candidate:
         return
+    if "<!-- cadence-knowledge-base:" in existing:
+        kb = _knowledge_base_entry(existing, _load_kernel_source(), entry_name)
+        # 只豁免完整命中的原区块，外部的同名行仍需独立检查。
+        if kb.block not in candidate:
+            raise PublishError(f"{entry_name}:{kb.line} 知识库入口未完整保留")
+        existing = kb.restore(kb.outside)
     before = existing.splitlines()
     after = set(candidate.splitlines())
     removed = [line for line in before if line.strip() and line not in after]
@@ -2978,9 +3091,7 @@ def step_s4_entry_files(root: Path, intents: Intents, plan: dict, report: dict) 
     s4_step = (plan.get("steps", {}) or {}).get(STEP_ENTRY_FILES, {})
     assets = s4_step.get("assets", []) or []
     actions_log: list = []
-    existing_rule_files = {
-        p.name for p in (root / ".claude/rules").glob("*.md")
-    }
+    existing_rule_files = _entry_rule_files(root, plan)
 
     for asset in assets:
         entry_name = asset["path"]
@@ -3075,7 +3186,8 @@ def _compose_entry(existing: str, l0_source: str, *, state: str,
     规则章节规范化保留可识别的用户块；
     区块外用户内容保留（L0-B2）。
     """
-    text = existing
+    kb = _knowledge_base_entry(existing, l0_source, entry_name)
+    text = kb.outside if kb else existing
     if existing_rule_files is None:
         existing_rule_files = set()
 
@@ -3088,7 +3200,10 @@ def _compose_entry(existing: str, l0_source: str, *, state: str,
 
     # --- 步骤 1：规范化 L0 ---
     l0_warnings: list[dict] = []
-    if state == "skip":
+    if kb and kb.moved:
+        # 原位置可能仍位于强制规则章节内，取出后按新入口的安全落点插入。
+        text = _insert_l0_block(text, l0_source)
+    elif state == "skip":
         pass
     elif state == "create":
         # BASE 基线本身无 L0 → 插入。
@@ -3110,12 +3225,16 @@ def _compose_entry(existing: str, l0_source: str, *, state: str,
     # --- 步骤 3：产物自动提交开关（缺失时默认关闭；用户值保留）---
     text, toggle_warnings = _ensure_commit_toggle(text, entry_name)
     warnings.extend(toggle_warnings)
+    if kb:
+        text = kb.restore(text)
+        if kb.custom:
+            warnings.append(kb.warning(entry_name))
 
     return text, warnings
 
 
 def _insert_l0_block(text: str, l0_source: str) -> str:
-    """在首个 `## 强制规则` 前插入 L0；无该章节时置于 H1 简介之后。
+    """优先在围栏外的强制规则或知识库边界前插入 L0，否则置于 H1 简介之后。
 
     无 H1 时退化为插入文件开头。L0 区块前后各保留一个空行分隔；若
     L0_BEGIN 已存在则不重复插入。
@@ -3123,11 +3242,8 @@ def _insert_l0_block(text: str, l0_source: str) -> str:
     if L0_BEGIN in text:
         return text
     lines = text.splitlines()
-    insert_idx = None
-    for idx, line in enumerate(lines):
-        if line.strip() == "## 强制规则":
-            insert_idx = idx
-            break
+    insert_idx = next((i for i, line in _unfenced_lines(lines, 0)
+                       if line.strip() in ("## 强制规则", _KB_BOUNDARY)), None)
     if insert_idx is None:
         h1_idx = next(
             (idx for idx, line in enumerate(lines) if line.startswith("# ")), None
@@ -3353,7 +3469,7 @@ def _normalize_mandatory_rules_legacy(
         if trailing_newline and not rendered.endswith("\n"):
             rendered += "\n"
         return rendered
-    h2_idx = [i for i, line in enumerate(lines) if line.strip() == "## 强制规则"]
+    h2_idx = [i for i, line in _unfenced_lines(lines, 0) if line.strip() == "## 强制规则"]
     if not h2_idx:
         section_lines = render_mandatory_section(
             entry_name, project_type, existing_rule_files
@@ -3454,7 +3570,8 @@ def _unfenced_lines(lines: list[str], start: int) -> Iterator[tuple[int, str]]:
             fence = (match.group(1)[0], len(match.group(1)))
             continue
         if fence is not None:
-            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= fence[1]:
+            if (match and match.group(1)[0] == fence[0] and len(match.group(1)) >= fence[1]
+                    and not line[match.end():].strip()):
                 fence = None
             continue
         yield i, line
@@ -3503,7 +3620,7 @@ def _normalize_mandatory_rules(
             rendered += "\n"
         return rendered
 
-    h2_idx = [i for i, line in enumerate(lines) if line.strip() == "## 强制规则"]
+    h2_idx = [i for i, line in _unfenced_lines(lines, 0) if line.strip() == "## 强制规则"]
     if not h2_idx:
         section_lines = render_mandatory_section(
             entry_name, project_type, existing_rule_files
@@ -4825,24 +4942,8 @@ def _backup_required_for(target: Path, root: Path, plan: dict, intents: Intents)
             # 确定性插入/升级/归并/漂移替换（两模式同动作）→ 始终写入
             return True
         if action == "skip":
-            # skip 仍可能补齐缺失摘要（skip-backfill）；合成结果变化即写入，
-            # 必须进入备份屏障。
-            existing = _safe_read(target)
-            if existing is None:
-                return True
-            kernel = _load_kernel_source()
-            if not kernel:
-                return True
-            existing_rule_files = {
-                p.name for p in (root / ".claude" / "rules").glob("*.md")
-            }
-            composed, _warnings = _compose_entry(
-                existing, kernel, state="skip",
-                project_type=plan.get("project_type", "non-coding"),
-                entry_name=asset.get("path", ""),
-                existing_rule_files=existing_rule_files,
-            )
-            return composed != existing
+            # 只有预检确认候选没有变化时才可省略归档。缺少判定的计划保留备份。
+            return asset.get("backup_needed", True)
         return False
 
     # S7 OpenSpec 配置
@@ -4903,12 +5004,7 @@ def _planned_entry_warnings(
         return []
     project_type = plan.get("project_type", "non-coding")
     s4_step = (plan.get("steps", {}) or {}).get(STEP_ENTRY_FILES, {})
-    existing_rule_files = {
-        p.name for p in (root / ".claude" / "rules").glob("*.md")
-    }
-    # S3 在 S4 前按意图创建 Playwright；预演需反映同一份条件清单。
-    if intents.enable_playwright:
-        existing_rule_files.add(PLAYWRIGHT_RULE_FILE)
+    existing_rule_files = _entry_rule_files(root, plan)
     warnings: list[dict] = []
     for asset in s4_step.get("assets", []) or []:
         entry_name = asset["path"]
@@ -5003,7 +5099,7 @@ def _planned_preview(root: Path, intents: Intents, plan: dict, report: dict) -> 
 
     s4 = (plan.get("steps", {}) or {}).get(STEP_ENTRY_FILES, {}) or {}
     kernel_source = _load_kernel_source()
-    existing_rule_files = {p.name for p in rules_dir.glob("*.md")}
+    existing_rule_files = _entry_rule_files(root, plan)
     project_type = plan.get("project_type", "non-coding")
     for asset in s4.get("assets", []) or []:
         entry_name = asset.get("path", "")
@@ -5041,7 +5137,7 @@ def run_dry_run(root: Path, intents: Intents, report: dict) -> int:
     if plan.get("failure"):
         report["overall"] = "fail"
         report["failure"] = {
-            "file": plan["failure"].get("step") or STEP_TEMPLATES,
+            "file": plan["failure"].get("file") or plan["failure"].get("step") or STEP_TEMPLATES,
             "reason": plan["failure"].get("reason", ""),
             "recovery": plan["failure"].get("recovery", ""),
         }
@@ -5134,7 +5230,7 @@ def run_apply(root: Path, intents: Intents, report: dict) -> int:
     if plan.get("failure"):
         report["overall"] = "fail"
         report["failure"] = {
-            "file": plan["failure"].get("step") or STEP_TEMPLATES,
+            "file": plan["failure"].get("file") or plan["failure"].get("step") or STEP_TEMPLATES,
             "reason": plan["failure"].get("reason", ""),
             "recovery": plan["failure"].get("recovery", ""),
         }
@@ -5270,6 +5366,15 @@ def run_verify(root: Path, report: dict) -> int:
                              ignore_cadence=False, enable_playwright=False,
                              enable_codegraph=False, decisions=None)
     plan = compute_plan(root, verify_intents)
+    failure = plan.get("failure")
+    if failure and failure.get("step") == STEP_ENTRY_FILES:
+        report.update(overall="drift", exit_code=1, checks=[{
+            "name": "l0_version", "status": "drift", "items": [{
+                "file": failure["file"],
+                "status": "abnormal", "detail": failure["reason"],
+            }],
+        }])
+        return 1
     templates_info = plan.get("templates", {}) or {}
     rules_root_str = templates_info.get("rules_root")
     rules_root = Path(rules_root_str) if rules_root_str else None
@@ -5286,7 +5391,15 @@ def run_verify(root: Path, report: dict) -> int:
             l0_drift = True
             continue
         state = l0_block(text, kernel_source) if kernel_source else "insert"
-        if state == "skip":
+        kb = _knowledge_base_entry(text, kernel_source, entry_name)
+        if kb and kb.custom:
+            report.setdefault("warnings", []).append(kb.warning(entry_name))
+        if kb and (kb.moved or kb.migrated):
+            detail = "知识库区块内嵌路由" if kb.moved else "知识库入口需要升级"
+            l0_items.append({"file": entry_name, "status": "abnormal",
+                             "detail": f"{entry_name}:{kb.line} {detail}，请运行 rule-config apply"})
+            l0_drift = True
+        elif state == "skip":
             l0_items.append({"file": entry_name, "status": "latest",
                              "detail": f"L0 版本 {L0_CURRENT_VERSION}（最新）"})
         elif state == "upgrade":

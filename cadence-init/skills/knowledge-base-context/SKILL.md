@@ -1,13 +1,13 @@
 ---
 name: knowledge-base-context
-description: "MUST use when an agent is about to perform project-specific 需求澄清、Design、Plan、Coding、Testing、Review 或 Debug work and an existing Schema 4.0 KnowledgeBase must ground the task context. 选择前置门禁：仅当 cadence/knowledge-base/manifest.yaml 存在且 schema_version 为 '4.0' 时才可选择本 Skill；Manifest 缺失或 Schema 非 4.0 时不得选择、调用或读取本 Skill，按普通流程继续，不输出知识库相关提示，不引导 knowledge-base-bootstrap。"
+description: "Use when 当前步骤的需求澄清、Design、Plan、Coding、Testing、Review 或 Debug 确需本项目业务或实现事实。先按当前步骤的工作对象判断，仅在适用时核验 cadence/knowledge-base/manifest.yaml 的 schema_version 为 '4.0'，通过后再声明或选择本 Skill。纯工具维护直接执行，不为获取上下文检查 Manifest、读取知识库或其 Skill，也不提及知识库。混合任务分步判断，纯问答按需查资料，用户指定的操作对象照常处理。Manifest 缺失或版本不符时静默跳过，不引导 knowledge-base-bootstrap。"
 ---
 
 # KnowledgeBase 任务上下文
 
 ## 概述
 
-从用户当前任务出发，沿知识库语义、当前代码、数据模型、配置四条独立证据路径渐进读取，生成支持下游工作的最小任务上下文包。本 Skill 只接受 Manifest 4.0，是需求、Design、Plan、Coding、Testing、Review 或 Debug 的前置上下文阶段，不代替下游工作。
+从用户当前任务出发，沿知识库语义、当前代码、数据模型、配置四条独立证据路径渐进读取，生成支持下游工作的最小任务上下文包。本 Skill 只接受 Manifest 4.0。在确需本项目业务或实现事实的需求澄清、Design、Plan、Coding、Testing、Review 或 Debug 步骤中，本 Skill 为该步骤准备前置上下文。
 
 上下文准备完成后，调用方必须继续用户原始任务；只有用户明确只要求加载、整理或保存上下文时，才在上下文包处结束。
 
@@ -16,7 +16,11 @@ description: "MUST use when an agent is about to perform project-specific 需求
 - Claude Code 插件：`/cadence-init:knowledge-base-context`
 - Codex：`$knowledge-base-context`
 
-自动触发只由 Frontmatter `description` 决定。Manifest 在触发后提供 Schema、授权范围和证据基线，不参与 Skill 发现。
+自动选择前先按当前步骤的工作对象判断。安装或更新 Skills、运行 rule-config、配置 Agent 或 MCP、查找文件等工具维护不依赖应用业务或实现，直接执行，不为获取上下文检查 Manifest、读取知识库或其 Skill，也不提及知识库。混合任务分步判断。纯问答按需查资料。用户指定的操作对象照常处理。
+
+仅当需求澄清、Design、Plan、Coding、Testing、Review 或 Debug 需要本项目业务或实现事实时，先确认 `cadence/knowledge-base/manifest.yaml` 的 `schema_version` 为 `"4.0"`，通过后再声明或选择本 Skill。Manifest 缺失或版本不符时静默跳过，按原任务继续，不引导初始化。
+
+用户显式手动调用本 Skill，或通过前置核验并已选中本 Skill 后发现异常时，按正文的异常处理执行。
 
 ## 必读资源
 
