@@ -31,7 +31,7 @@ L0_SOURCE = (Path(__file__).resolve().parents[1] / "references" / "rules" / "age
 L0_V1_SOURCE = (Path(__file__).resolve().parents[1] / "references" / "rules" / "l0-history" / "agent-routing-kernel-v1.md").read_text()
 L1_V1 = (Path(__file__).resolve().parents[1] / "references" / "rules" / "openspec-superpowers-workflow.md").read_text()
 
-# L0 受管区块标记（CURRENT_* 为当前版本 v6；v5/v4/v3/v2/v1 为受支持旧版本，v0 为合成样本）
+# L0 受管区块标记（CURRENT_* 为当前版本 v7；v6/v5/v4/v3/v2/v1 为受支持旧版本，v0 为合成样本）
 V1_START = "<!-- cadence-managed:openspec-superpowers-routing:v1:start -->"
 V1_END = "<!-- cadence-managed:openspec-superpowers-routing:v1:end -->"
 V2_START = "<!-- cadence-managed:openspec-superpowers-routing:v2:start -->"
@@ -423,8 +423,8 @@ L0_V5_SOURCE = (Path(__file__).resolve().parents[1] / "references" / "rules"
                 / "l0-history" / "agent-routing-kernel-v5.md").read_text()
 L0_V4_SOURCE = (Path(__file__).resolve().parents[1] / "references" / "rules"
                 / "l0-history" / "agent-routing-kernel-v4.md").read_text()
-CURRENT_START = "<!-- cadence-managed:openspec-superpowers-routing:v6:start -->"
-CURRENT_END = "<!-- cadence-managed:openspec-superpowers-routing:v6:end -->"
+CURRENT_START = "<!-- cadence-managed:openspec-superpowers-routing:v7:start -->"
+CURRENT_END = "<!-- cadence-managed:openspec-superpowers-routing:v7:end -->"
 
 
 class TestL0V3Migration(unittest.TestCase):
@@ -472,25 +472,25 @@ class TestL0V4Migration(unittest.TestCase):
         """ut-l0-v6-history-v5：脚本加载冻结 v5 内核全文（v6 升级前比对）。"""
         self.assertEqual(rc.L0_OLD_SOURCES["v5"], L0_V5_SOURCE)
 
-    def test_current_version_is_v6(self):
-        """ut-l0-v6-current：当前版本升为 v6，v5/v4 进入可升级旧版本清单。"""
-        self.assertEqual(rc.L0_CURRENT_VERSION, "v6")
-        self.assertEqual(rc.L0_OLD_VERSIONS, ["v5", "v4", "v3", "v2", "v1", "v0"])
+    def test_current_version_is_v7(self):
+        """ut-l0-v7-current：当前版本升为 v7，v6/v5 进入可升级旧版本清单。"""
+        self.assertEqual(rc.L0_CURRENT_VERSION, "v7")
+        self.assertEqual(rc.L0_OLD_VERSIONS, ["v6", "v5", "v4", "v3", "v2", "v1", "v0"])
 
     def test_verbatim_v4_pair_is_upgrade(self):
-        """ut-l0-v6-upgrade-v4：完整 v4 规范块对 v6 源判 upgrade（非 drift），两模式同动作。"""
+        """ut-l0-v7-upgrade-v4：完整 v4 规范块对 v7 源判 upgrade（非 drift），两模式同动作。"""
         self.assertEqual(rc.l0_block(L0_V4_SOURCE, L0_SOURCE), "upgrade")
 
     def test_verbatim_v5_pair_is_upgrade(self):
-        """ut-l0-v6-upgrade-v5：完整 v5 规范块对 v6 源判 upgrade（非 drift），两模式同动作。"""
+        """ut-l0-v7-upgrade-v5：完整 v5 规范块对 v7 源判 upgrade（非 drift），两模式同动作。"""
         self.assertEqual(rc.l0_block(L0_V5_SOURCE, L0_SOURCE), "upgrade")
 
     def test_verbatim_v3_pair_is_upgrade(self):
         """ut-l0-v4-upgrade：完整 v3 规范块对 v4 源判 upgrade（非 drift），两模式同动作。"""
         self.assertEqual(rc.l0_block(L0_V3_SOURCE, L0_SOURCE), "upgrade")
 
-    def test_kernel_is_v4_with_visible_version_line(self):
-        """ut-l0-v6-visible-line：内核标记为 v6，标记后首行为可见文本版本行。
+    def test_kernel_is_current_with_visible_version_line(self):
+        """ut-l0-v7-visible-line：内核标记为 v7，标记后首行为可见文本版本行。
 
         Claude Code 注入上下文时剥离 HTML 注释（2026-09-02 实验），版本必须
         以可见文本存在，回执才能自报版本。
@@ -499,7 +499,7 @@ class TestL0V4Migration(unittest.TestCase):
         self.assertTrue(kernel.startswith(CURRENT_START))
         self.assertTrue(kernel.rstrip("\n").endswith(CURRENT_END))
         lines = kernel.splitlines()
-        self.assertEqual(lines[1], "Cadence L0 路由内核 v6")
+        self.assertEqual(lines[1], "Cadence L0 路由内核 v7")
         self.assertIn("Codex/pi/omp", kernel)  # v5：omp 客户端语义（skill:// 全文读取）
         self.assertNotIn("v3:start", kernel)
         self.assertNotIn("v3:end", kernel)
@@ -507,8 +507,8 @@ class TestL0V4Migration(unittest.TestCase):
         self.assertNotIn("v5:end", kernel)
         self.assertLessEqual(len(kernel.encode("utf-8")), 2750)
 
-    def test_kernel_is_v6_and_slim(self):
-        """ut-kernel-v6：内核标记为 v6 且体量 ≤2750 字节（联合双审门禁行更新，预算不变）。"""
+    def test_kernel_is_v7_and_slim(self):
+        """ut-kernel-v7：内核标记为 v7 且体量 ≤2750 字节（联合双审门禁行更新，预算不变）。"""
         kernel = L0_SOURCE
         self.assertTrue(kernel.startswith(CURRENT_START))
         self.assertLessEqual(len(kernel.encode("utf-8")), 2750)
@@ -1092,7 +1092,7 @@ class TestCodeUsageSingleSource(unittest.TestCase):
             (self.root / ".claude" / "rules" / "agent-routing-kernel.md").exists()
         )
         self.assertIn(
-            "cadence-managed:openspec-superpowers-routing:v6",
+            "cadence-managed:openspec-superpowers-routing:v7",
             (self.root / "CLAUDE.md").read_text(encoding="utf-8"),
         )
 
@@ -4237,7 +4237,7 @@ class TestVerifyCommand(unittest.TestCase):
         self.assertTrue(all(c["status"] == "ok" for c in report["checks"]))
 
     def test_outdated_l0_reports_and_exit_one(self):
-        """ut-verify-outdated：L0 v3 报“版本过时（当前 v3，最新 v6）”且退出 1。"""
+        """ut-verify-outdated：L0 v3 报“版本过时（当前 v3，最新 v7）”且退出 1。"""
         (self.root / "CLAUDE.md").write_text(
             "# CLAUDE.md\n\n" + L0_V3_SOURCE + "\n\n## 强制规则\n- x\n",
             encoding="utf-8")
@@ -4253,7 +4253,7 @@ class TestVerifyCommand(unittest.TestCase):
         l0 = next(c for c in report["checks"] if c["name"] == "l0_version")
         self.assertEqual(l0["status"], "drift")
         for item in l0["items"]:
-            self.assertIn("L0 版本过时（当前 v3，最新 v6）", item["detail"])
+            self.assertIn("L0 版本过时（当前 v3，最新 v7）", item["detail"])
 
     def test_not_generated_not_drift_for_fresh_project(self):
         """ut-verify-not-generated：从未 apply 的项目③④报未生成，不误报漂移。"""

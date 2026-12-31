@@ -1,15 +1,17 @@
 ---
 description: OpenSpec×Superpowers 协作流程——会话路由与阶段门禁
 paths:
-  # 行为路由桶占位：本规则经 L0 路由必读，不依赖路径自动注入
+  # 行为路由桶占位：仅工作流经 L0 加载本规则，不依赖路径自动注入
   - "**/*.zz-cadence-behavioral"
 ---
-<!-- cadence-framework-rule:openspec-superpowers-workflow:v3 -->
+<!-- cadence-framework-rule:openspec-superpowers-workflow:v4 -->
 # OpenSpec 与 Superpowers 协作规则
 
 ## 职责与适用范围
 
-新功能、行为、公共接口或数据变化、跨模块重构、架构或验收边界变化须用 OpenSpec。纯问答、只读调查和无语义文档修正可豁免。恢复明确契约的小型 Bug 可直接按 `systematic-debugging`、TDD 和验证处理。阈值无法判断时说明具体分歧。
+用户只想得到答案（包括问改法、分析或建议）时直接回答。按需只读查询项目或知识库，遵守相应专项要求；查证不触发工作流，也不授权修改。插问不推进原任务。只有意图影响下一步且仍不明确时才澄清。
+
+明确委托操作或正式交付时进入相应工作流。新功能、行为、公共接口或数据变化、跨模块重构、架构或验收边界变化须用 OpenSpec。无语义文档修正可免建变更。恢复明确契约的小型 Bug 可直接按 `systematic-debugging`、TDD 和验证处理。阈值无法判断时说明具体分歧。
 
 Cadence 定义阶段、产物、送审条件、人工确认、恢复和双审契约：审查对象、两份独立审查、结论要素与签收条件。双审的执行方式由宿主及其现有配置提供。OpenSpec proposal 记录动机、范围、非目标，design 承接架构边界与权衡，specs 定义行为与验收场景，tasks 记录高层工作包。Superpowers 提供各阶段的方法。
 
@@ -66,7 +68,7 @@ Cadence 定义阶段、产物、送审条件、人工确认、恢复和双审契
 
 ## apply 与会话恢复
 
-任务开始、阶段切换、`/opsx:apply`、resume/clear/compact 后重新读取当前产物与交接记录。OpenSpec 原生 `ready` 表示 change 自身的产物已齐。执行其工作包前，按以下顺序选择最早未满足的项目门禁，从记录回读已通过双审的送审版、已核验差异和人工决定，定位当前交付版本。
+工作流开始、阶段切换、`/opsx:apply`、resume/clear/compact 后重新读取当前产物与交接记录。OpenSpec 原生 `ready` 表示 change 自身的产物已齐。执行其工作包前，按以下顺序选择最早未满足的项目门禁，从记录回读已通过双审的送审版、已核验差异和人工决定，定位当前交付版本。
 
 - Design 不完整或缺少该版通过证据，先补 Design 或完成独立双审。当前版 Design 尚未确认且无明确免除时，等待该版 Design 的答复。用户要求查看 Plan 时也适用这道门禁。已经得到的答复只消费一次。
 - 仅有 change 或缺 Plan，回联合编写用 `writing-plans` 补 Plan。change 不全或严格校验失败，补 change 并重跑该 change 的严格校验。追溯不全，补齐映射。以上情况均保持实施阻塞。
@@ -76,4 +78,4 @@ Cadence 定义阶段、产物、送审条件、人工确认、恢复和双审契
 
 ## 客户端调用
 
-每项任务先调用 `using-superpowers`。需要仓库操作时选择当前阶段必调 Skill，在首个用户可见段落给出阶段、change、Plan、Skill 及用途，随后读取规则和使用仓库工具。Claude/Kimi 使用原生调用，Codex/pi/omp 从清单选择并全文读取对应 Skill。纯概念问答只调 `using-superpowers`，直接回答。必调 Skill 不可用时停止并报告。如缺完成证据，先加载验证纪律，再执行验证或说明仍待验证的内容。
+问答无需调用 `using-superpowers`、读取本规则、输出阶段回执或生成流程产物。只有进入工作流时，才先调用 `using-superpowers` 并选择当前阶段必调 Skill，在首个用户可见段落给出阶段、change、Plan、Skill 及用途，随后读取规则和使用仓库工具。Claude/Kimi 使用原生调用，Codex/pi/omp 从清单选择并全文读取对应 Skill。必调 Skill 不可用时停止并报告。如缺完成证据，先加载验证纪律，再执行验证或说明仍待验证的内容。

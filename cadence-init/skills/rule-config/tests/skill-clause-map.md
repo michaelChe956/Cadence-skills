@@ -280,12 +280,12 @@
 
 | SKILL 行号区间 | 条款摘要 | 适用模式 | 脚本函数或 references 条目 | fixture | 测试 ID | 关键断言 |
 |----------------|----------|----------|----------------------------|---------|---------|----------|
-| 681 | L1-01 文件不存在→创建 v3（两模式同动作） | 两模式 | step_rules_files | fx-empty-project | it-s3-l1-create | 创建内容与框架 v3 规范源逐字一致 |
-| 682 | L1-02 完整内容与当前框架 v3 一致→跳过（两模式同动作） | 两模式 | classify_l1 / sha256_file | fx-l1-current | ut-classify_l1-current / it-s3-l1-idempotent | 判定 current；文件不变；报告跳过 |
-| 683 | L1-03 版本标记受支持且完整内容与对应旧版规范逐字一致（受支持旧版 v1、v2）→备份后升级（两模式同动作） | 两模式 | classify_l1 / backup_file | fx-l1-old-version | ut-classify_l1-old-version / it-s3-l1-upgrade / test_workflow_overlay_history.py::DistributedV2UpgradeTests::test_pure_v2_without_baseline_upgrades_from_history（已分发 v2 正文的历史升级分支已覆盖） | 判定 old-version；备份存在；内容升级为 v3 |
-| 684 | L1-04 仅旧版标记匹配但内容与旧版规范不同→归入"与任何已知框架版本不匹配"：两模式统一备份后以框架 v3 替换并报告（2026-08-19 权威化，原普通「无响应默认 keep」分支废止） | 两模式 | classify_l1 / backup_file | fx-l1-old-marker-drift | ut-classify_l1-old-marker-drift / it-s3-l1-drift-normal-replaced（仅单测覆盖：同 L1-03 的 mismatch 分支尚未集成复现，待补） | 判定 mismatch 而非 old-version；两模式均备份后替换为 v3 |
-| 685 | L1-05 当前 v3 标记存在但完整内容不同→同归入"不匹配"，两模式统一备份后以框架 v3 替换 | 两模式 | classify_l1 / backup_file | fx-l1-v1-marker-drift | ut-classify_l1-v1-marker-drift / it-s3-l1-drift-normal-replaced / it-l1-drift-replace | 判定 mismatch；不得仅凭标记当作 current 跳过；两模式均备份后替换为 v3 |
-| 686 | L1-06 文件无标记或与已知版本不匹配→两模式统一备份后以框架 v3 替换并报告（原普通「无响应默认 keep」分支废止） | 两模式 | classify_l1 / backup_file | fx-l1-unmarked | ut-classify_l1-unmarked / it-s3-l1-drift-normal-replaced / it-l1-unknown-replace | 判定 unmarked；两模式均备份后替换为 v3，不误当已知框架版本跳过 |
+| 681 | L1-01 文件不存在→创建 v4（两模式同动作） | 两模式 | step_rules_files | fx-empty-project | it-s3-l1-create | 创建内容与框架 v4 规范源逐字一致 |
+| 682 | L1-02 完整内容与当前框架 v4 一致→跳过（两模式同动作） | 两模式 | classify_l1 / sha256_file | fx-l1-current | ut-classify_l1-current / it-s3-l1-idempotent | 判定 current；文件不变；报告跳过 |
+| 683 | L1-03 版本标记受支持且完整内容与对应旧版规范逐字一致（受支持旧版 v1～v3）→备份后升级（两模式同动作） | 两模式 | classify_l1 / backup_file | fx-l1-old-version | ut-classify_l1-old-version / it-s3-l1-upgrade / test_workflow_overlay_history.py::DistributedV2UpgradeTests::test_pure_v2_without_baseline_upgrades_from_history（已分发 v2 正文的历史升级分支已覆盖） | 判定 old-version；备份存在；内容升级为 v4 |
+| 684 | L1-04 仅旧版标记匹配但内容与旧版规范不同→归入"与任何已知框架版本不匹配"：两模式统一备份后以框架 v4 替换并报告（2026-08-19 权威化，原普通「无响应默认 keep」分支废止） | 两模式 | classify_l1 / backup_file | fx-l1-old-marker-drift | ut-classify_l1-old-marker-drift / it-s3-l1-drift-normal-replaced（仅单测覆盖：同 L1-03 的 mismatch 分支尚未集成复现，待补） | 判定 mismatch 而非 old-version；两模式均备份后替换为 v4 |
+| 685 | L1-05 当前 v4 标记存在但完整内容不同→同归入"不匹配"，两模式统一备份后以框架 v4 替换 | 两模式 | classify_l1 / backup_file | fx-l1-v1-marker-drift | ut-classify_l1-v1-marker-drift / it-s3-l1-drift-normal-replaced / it-l1-drift-replace | 判定 mismatch；不得仅凭标记当作 current 跳过；两模式均备份后替换为 v4 |
+| 686 | L1-06 文件无标记或与已知版本不匹配→两模式统一备份后以框架 v4 替换并报告（原普通「无响应默认 keep」分支废止） | 两模式 | classify_l1 / backup_file | fx-l1-unmarked | ut-classify_l1-unmarked / it-s3-l1-drift-normal-replaced / it-l1-unknown-replace | 判定 unmarked；两模式均备份后替换为 v4，不误当已知框架版本跳过 |
 | 687 | L1-07 任何需要 L1 备份的分支备份失败→终止且不得替换原文件（两模式同动作） | 两模式 | backup_file | fx-readonly-parent | it-s3-l1-backup-failure-preserved | 原文件 sha256 不变；非零退出 |
 | 689 | L1-B1 复制归档到 `cadence/legacy/<时间戳[-N]>/.claude/rules/openspec-superpowers-workflow.md`；原位文件不动，同秒冲突后缀位于时间戳目录 | 两模式 | backup_file | fx-l1-old-version | ut-backup_file-legacy-copy / ut-backup_file-l1-naming / ut-backup_file-unique-suffix | 归档路径保留 `.claude/rules/` 相对结构；原 L1 文件仍在，覆盖仅由后续 `atomic_write` 完成 |
 | 689 | L1-B2 标记只用于候选版本定位；最终识别必须比较完整文件内容；不得仅凭标记识别版本；不得把无标记文件当已知框架版本覆盖 | 两模式 | classify_l1 / sha256_file | fx-l1-v1-marker-drift | ut-classify_l1-full-compare | 分类依据为完整内容比较而非标记 |
@@ -431,4 +431,4 @@
 
 **对账声明**：S11 步骤已注册 STEP_ORDER/STEP_FUNCS(`s11_omp_bridge` 尾位);PRUNE_DIRS 与 SKILL.md find 块双向增 `.omp`(sc-prune-dirs-contract 延续覆盖);L0 升 v5 断言层同步见 `ut-l0-v5-current`/`ut-l0-v5-upgrade-v4`/`ut-l0-v5-visible-line`/`ut-kernel-v5` 与 eval `test_stage1_assertions`(l0.v5)。
 
-当前工作流的验收使用 `test_workflow_upgrade.py` 的 fresh、exact field、with/without local baseline 四个 CLI 用例。二次 apply 比较整个项目的文件内容、mtime 和新增备份，stage1 通过 `l0.v6` 识别新版入口。
+当前入口通过 `l0.v7` 验收。`test_workflow_upgrade.py::test_upgrade_from_repository_preamble` 验证 v6/v3 升级时清除旧查仓前置、保留近似用户配置和用户追加，并核对二次发布无重写或新增备份。

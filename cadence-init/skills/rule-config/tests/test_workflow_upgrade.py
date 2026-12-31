@@ -55,8 +55,40 @@ class WorkflowUpgradeTests(unittest.TestCase):
     def test_fresh_project_and_rerun(self):
         self.run_cli('apply')
         for name in ('CLAUDE.md', 'AGENTS.md'):
-            self.assertEqual((self.root / name).read_text().count('routing:v6:start'), 1)
+            self.assertEqual((self.root / name).read_text().count('routing:v7:start'), 1)
         self.assertNotIn(OLD_CONTEXT, (self.root / 'openspec/config.yaml').read_text())
+        self.assert_rerun()
+
+    def test_upgrade_from_repository_preamble(self):
+        """旧版查仓前置不得迁成用户覆盖，近似用户配置必须保留。"""
+        rules = SKILL / 'references/rules'
+        previous = (rules / 'l0-history/agent-routing-kernel-v6.md').read_text()
+        name = 'openspec-superpowers-workflow.md'
+        for entry in ('CLAUDE.md', 'AGENTS.md'):
+            (self.root / entry).write_text(previous + '\n## 保留章节\n')
+        directory = self.root / '.claude/rules'
+        directory.mkdir(parents=True)
+        old_rule = (rules / 'l1-history/workflow-v3-341aa8ce.md').read_text()
+        (directory / name).write_text(old_rule + '项目自定义要求。\n')
+        config = self.root / 'openspec/config.yaml'
+        config.parent.mkdir()
+        old = '需要仓库操作时必须先通过客户端原生机制调用 using-superpowers 和当前阶段全部必调 Skill，再输出首个用户可见路由回执，随后才读取规则和使用仓库工具。'
+        user = old + '（仅适用发布）'
+        config.write_text(yaml.safe_dump({'context': old + '\n' + user}))
+
+        self.run_cli('apply')
+        for entry in ('CLAUDE.md', 'AGENTS.md'):
+            text = (self.root / entry).read_text()
+            self.assertEqual(text.count('routing:v7:start'), 1)
+            self.assertNotIn('routing:v6:', text)
+            self.assertNotIn('cadence-user-l0-extra', text)
+            self.assertIn('## 保留章节', text)
+        overlay = (directory / ('user-' + name)).read_text()
+        self.assertIn('项目自定义要求。', overlay)
+        self.assertNotIn('每项任务先调用', overlay)
+        lines = yaml.safe_load(config.read_text())['context'].splitlines()
+        self.assertNotIn(old, lines)
+        self.assertIn(user, lines)
         self.assert_rerun()
 
     def test_exact_field_scoped_migration(self):
@@ -140,7 +172,7 @@ class WorkflowUpgradeTests(unittest.TestCase):
             text = (self.root / entry).read_text()
             self.assertNotIn(old_gate, text)
             self.assertNotIn('routing:v5:', text)
-            self.assertEqual(text.count('routing:v6:start'), 1)
+            self.assertEqual(text.count('routing:v7:start'), 1)
             self.assertEqual(text.count('项目要求保留工单'), 1)
             self.assertIn(toggle, text)
             self.assertTrue(text.startswith(intro), text[:200])
